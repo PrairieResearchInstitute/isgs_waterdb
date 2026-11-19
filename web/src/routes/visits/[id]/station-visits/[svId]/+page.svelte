@@ -51,6 +51,45 @@
 		(levelEdited ?? (activeLevel != null ? String(activeLevel) : '')).trim() === ''
 	);
 
+	// Elevation readings in effect on the visit date (the station version valid then). Read-only.
+	let statusNames = $derived(new Map(data.statuses.map((s) => [s.id, s.status])));
+	let elevationRows = $derived.by(() => {
+		const e = data.stationVisit.elevation;
+		return [
+			{
+				label: 'Staff Gauge Offset (SO)',
+				level: e?.soLevel,
+				statusId: e?.soStatusId,
+				note: e?.soNote
+			},
+			{
+				label: 'Measuring Point Elevation (MPE)',
+				level: e?.mpeLevel,
+				statusId: e?.mpeStatusId,
+				note: e?.mpeNote
+			},
+			{
+				label: 'Measuring Point Offset (MPO)',
+				level: e?.mpoLevel,
+				statusId: e?.mpoStatusId,
+				note: e?.mpoNote
+			},
+			{
+				label: 'Water Level (WL)',
+				level: e?.wlLevel,
+				statusId: e?.wlStatusId,
+				note: e?.wlNote,
+				time: e?.wlTimeOfWl
+			},
+			{
+				label: 'Land Surface Elevation (LSE)',
+				level: e?.lseLevel,
+				statusId: e?.lseStatusId,
+				note: e?.lseNote
+			}
+		];
+	});
+
 	function calcStats(vals: number[]) {
 		if (!vals.length) return null;
 		const min = Math.min(...vals);
@@ -206,6 +245,47 @@
 	{#if data.stationVisit.code}
 		<p class="mt-1 text-sm font-sans font-mono text-il-storm">{data.stationVisit.code}</p>
 	{/if}
+</div>
+
+<!-- Elevation readings at the time of the visit (read-only) -->
+<div class="mb-8">
+	<div class="mb-4">
+		<h2 class="font-heading font-bold text-xl text-il-blue">Elevation Readings at Visit</h2>
+		<p class="mt-1 text-sm font-sans text-il-storm">
+			{#if data.stationVisit.elevation?.validFrom}
+				In effect on {data.visit.dt}, from the station version valid since
+				{data.stationVisit.elevation.validFrom.slice(0, 10)}.
+			{:else}
+				No station version was in effect on {data.visit.dt ?? 'the visit date'}.
+			{/if}
+		</p>
+	</div>
+	<div class="border border-il-cloud rounded overflow-x-auto shadow-sm">
+		<table class="w-full text-sm font-sans">
+			<TableHeader>
+				<tr>
+					<th class="text-left px-4 py-3 font-heading font-semibold tracking-wide">Reading</th>
+					<th class="text-right px-4 py-3 font-heading font-semibold tracking-wide">Level</th>
+					<th class="text-left px-4 py-3 font-heading font-semibold tracking-wide">Status</th>
+					<th class="text-left px-4 py-3 font-heading font-semibold tracking-wide">Time</th>
+					<th class="text-left px-4 py-3 font-heading font-semibold tracking-wide">Note</th>
+				</tr>
+			</TableHeader>
+			<tbody>
+				{#each elevationRows as row (row.label)}
+					<tr class="border-b border-il-cloud last:border-0">
+						<td class="px-4 py-3 font-semibold text-il-storm-30">{row.label}</td>
+						<td class="px-4 py-3 text-right tabular-nums text-il-storm-30">{row.level ?? '—'}</td>
+						<td class="px-4 py-3 text-il-storm">
+							{(row.statusId != null ? statusNames.get(row.statusId) : null) ?? '—'}
+						</td>
+						<td class="px-4 py-3 text-il-storm tabular-nums">{row.time ?? '—'}</td>
+						<td class="px-4 py-3 text-il-storm">{row.note ?? '—'}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 </div>
 
 <!-- Edit form -->

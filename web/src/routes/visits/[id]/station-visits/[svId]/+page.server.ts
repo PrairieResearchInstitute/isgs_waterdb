@@ -9,11 +9,20 @@ import {
 	pressureTemperatureDepth,
 	samples
 } from '$lib/server/schema';
-import { latestVersionOf, stationVersion } from '$lib/server/stations';
+import {
+	latestVersionOf,
+	readingColumnsOf,
+	stationVersion,
+	versionValidOn
+} from '$lib/server/stations';
+import { alias } from 'drizzle-orm/pg-core';
 import { eq, asc, and, inArray, isNull } from 'drizzle-orm';
 import { error, redirect, fail } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
 import { ensureBucket, uploadFile } from '$lib/server/storage';
+
+/** The station version that was valid on the visit date, holding the readings in effect then. */
+const versionAtVisit = alias(stations, 'version_at_visit');
 
 export const load: PageServerLoad = async ({ params }) => {
 	const visitId = parseInt(params.id);
@@ -34,13 +43,16 @@ export const load: PageServerLoad = async ({ params }) => {
 				shortType: lutStationType.shortType,
 				statusId: stationVisits.statusId,
 				status: lutStatus.status,
-				notes: stationVisits.notes
+				notes: stationVisits.notes,
+				elevation: { validFrom: versionAtVisit.validFrom, ...readingColumnsOf(versionAtVisit) }
 			})
 			.from(stationVisits)
 			.leftJoin(stationVersion, eq(stationVisits.stationId, stationVersion.id))
 			.leftJoin(stations, latestVersionOf(stationVersion))
 			.leftJoin(lutStationType, eq(stations.typeId, lutStationType.id))
 			.leftJoin(lutStatus, eq(stationVisits.statusId, lutStatus.id))
+			.leftJoin(visits, eq(stationVisits.visitId, visits.id))
+			.leftJoin(versionAtVisit, versionValidOn(versionAtVisit, stationVersion, visits.dt))
 			.where(eq(stationVisits.id, svId))
 			.limit(1),
 		db.select().from(lutStatus).orderBy(lutStatus.status),
