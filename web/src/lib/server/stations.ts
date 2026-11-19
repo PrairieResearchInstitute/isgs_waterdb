@@ -7,6 +7,29 @@ import { stations } from './schema';
  * durable key (site_id, code), and the current version has valid_to = 'infinity'.
  */
 
+/**
+ * Elevation reading columns. They are not edited through the station form, so a new version
+ * created by an edit carries them over from the version it supersedes.
+ */
+export const readingColumns = {
+	soLevel: stations.soLevel,
+	soStatusId: stations.soStatusId,
+	soNote: stations.soNote,
+	mpeLevel: stations.mpeLevel,
+	mpeStatusId: stations.mpeStatusId,
+	mpeNote: stations.mpeNote,
+	mpoLevel: stations.mpoLevel,
+	mpoStatusId: stations.mpoStatusId,
+	mpoNote: stations.mpoNote,
+	wlLevel: stations.wlLevel,
+	wlStatusId: stations.wlStatusId,
+	wlNote: stations.wlNote,
+	wlTimeOfWl: stations.wlTimeOfWl,
+	lseLevel: stations.lseLevel,
+	lseStatusId: stations.lseStatusId,
+	lseNote: stations.lseNote
+};
+
 /** Filter for the currently valid version of a station row. */
 export function isCurrent(table: { validTo: AnyPgColumn } = stations): SQL {
 	return sql`${table.validTo} = 'infinity'`;
