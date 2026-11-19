@@ -134,6 +134,29 @@ export const stations = pgTable(
 		borDt: text('bor_dt'),
 		borMethodId: integer('bor_method_id').references(() => lutBoringMethod.id),
 		comment: text('comment'),
+		// Elevation readings (from the Access SO/MPE/MPO/WL/LSE read tables). Each reading
+		// creates a new station version, so the version history is the reading history.
+		// SO: staff gauge offset
+		soLevel: doublePrecision('so_level'),
+		soStatusId: integer('so_status_id').references(() => lutStatus.id),
+		soNote: text('so_note'),
+		// MPE: measuring point elevation
+		mpeLevel: doublePrecision('mpe_level'),
+		mpeStatusId: integer('mpe_status_id').references(() => lutStatus.id),
+		mpeNote: text('mpe_note'),
+		// MPO: measuring point offset
+		mpoLevel: doublePrecision('mpo_level'),
+		mpoStatusId: integer('mpo_status_id').references(() => lutStatus.id),
+		mpoNote: text('mpo_note'),
+		// WL: water level
+		wlLevel: doublePrecision('wl_level'),
+		wlStatusId: integer('wl_status_id').references(() => lutStatus.id),
+		wlNote: text('wl_note'),
+		wlTimeOfWl: time('wl_time_of_wl'),
+		// LSE: land surface elevation
+		lseLevel: doublePrecision('lse_level'),
+		lseStatusId: integer('lse_status_id').references(() => lutStatus.id),
+		lseNote: text('lse_note'),
 		// String mode: a JS Date cannot represent Postgres 'infinity'.
 		validFrom: timestamp('valid_from', { withTimezone: true, mode: 'string' })
 			.notNull()

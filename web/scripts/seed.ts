@@ -34,7 +34,110 @@ function parseDate(raw: string | undefined | null): string | null {
 	return `${year}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
 }
 
+function parseTime(raw: string | undefined | null): string | null {
+	if (!raw) return null;
+	// Access stores time-only values on the 12/30/1899 epoch: "12/30/99 HH:MM:SS".
+	const match = raw.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+	if (!match) return null;
+	const [, hh, mm, ss] = match;
+	return `${hh.padStart(2, '0')}:${mm}:${ss ?? '00'}`;
+}
+
+// One row of data/Elevation_Reads.json (see scripts/export_elevation_reads.py): the SO, MPE,
+// MPO, WL and LSE read tables joined on (VisitID, StationID).
+type ReadPrefix = 'SO' | 'MPE' | 'MPO' | 'WL' | 'LSE';
+type RawElevationRead = { VisitID: number; StationID: number; WL_TimeOfWL: string | null } & Record<
+	`${ReadPrefix}_Level` | `${ReadPrefix}_StatusID`,
+	number | null
+> &
+	Record<`${ReadPrefix}_Note`, string | null>;
+
+type Readings = Pick<
+	typeof schema.stations.$inferInsert,
+	| 'soLevel'
+	| 'soStatusId'
+	| 'soNote'
+	| 'mpeLevel'
+	| 'mpeStatusId'
+	| 'mpeNote'
+	| 'mpoLevel'
+	| 'mpoStatusId'
+	| 'mpoNote'
+	| 'wlLevel'
+	| 'wlStatusId'
+	| 'wlNote'
+	| 'wlTimeOfWl'
+	| 'lseLevel'
+	| 'lseStatusId'
+	| 'lseNote'
+>;
+
+function emptyReadings(): Readings {
+	return {
+		soLevel: null,
+		soStatusId: null,
+		soNote: null,
+		mpeLevel: null,
+		mpeStatusId: null,
+		mpeNote: null,
+		mpoLevel: null,
+		mpoStatusId: null,
+		mpoNote: null,
+		wlLevel: null,
+		wlStatusId: null,
+		wlNote: null,
+		wlTimeOfWl: null,
+		lseLevel: null,
+		lseStatusId: null,
+		lseNote: null
+	};
+}
+
+/**
+ * Overlay one visit's readings onto the previous version's. Each read table is a group
+ * (level, status, note, and for WL the time); a group the visit did not record (all null) is
+ * carried forward unchanged.
+ */
+function applyRead(previous: Readings, r: RawElevationRead): Readings {
+	const next = { ...previous };
+	if (r.SO_Level != null || r.SO_StatusID != null || r.SO_Note != null) {
+		Object.assign(next, { soLevel: r.SO_Level, soStatusId: r.SO_StatusID, soNote: r.SO_Note });
+	}
+	if (r.MPE_Level != null || r.MPE_StatusID != null || r.MPE_Note != null) {
+		Object.assign(next, {
+			mpeLevel: r.MPE_Level,
+			mpeStatusId: r.MPE_StatusID,
+			mpeNote: r.MPE_Note
+		});
+	}
+	if (r.MPO_Level != null || r.MPO_StatusID != null || r.MPO_Note != null) {
+		Object.assign(next, {
+			mpoLevel: r.MPO_Level,
+			mpoStatusId: r.MPO_StatusID,
+			mpoNote: r.MPO_Note
+		});
+	}
+	if (r.WL_Level != null || r.WL_StatusID != null || r.WL_Note != null || r.WL_TimeOfWL != null) {
+		Object.assign(next, {
+			wlLevel: r.WL_Level,
+			wlStatusId: r.WL_StatusID,
+			wlNote: r.WL_Note,
+			wlTimeOfWl: parseTime(r.WL_TimeOfWL)
+		});
+	}
+	if (r.LSE_Level != null || r.LSE_StatusID != null || r.LSE_Note != null) {
+		Object.assign(next, {
+			lseLevel: r.LSE_Level,
+			lseStatusId: r.LSE_StatusID,
+			lseNote: r.LSE_Note
+		});
+	}
+	return next;
+}
+
 const dataDir = resolve(import.meta.dirname, '../../data');
+// Fallback valid_from for a station version with no begin date or reading date.
+const seededAt = new Date().toISOString();
 
 async function main() {
 	// Seed LUT_SiteType
@@ -279,35 +382,87 @@ async function main() {
 		stationCodes.set(r.ID, code);
 	}
 
-	// Every seeded station is a single, currently valid version.
-	const seededAt = new Date().toISOString();
-	const stationValues = stationRows.map((r) => ({
-		id: r.ID,
-		siteId: r.ProjectID,
-		typeId: r.TypeID,
-		code: stationCodes.get(r.ID)!,
-		validFrom: seededAt,
-		validTo: 'infinity',
-		beginDt: parseDate(r.BeginDT),
-		endDt: parseDate(r.EndDT),
-		staName: r.StaName,
-		labelAlt: r.LabelAlt ?? null,
-		longitude: r.Longitude ?? null,
-		latitude: r.Latitude ?? null,
-		locationTypeId: r.LocationTypeID ?? null,
-		initials: r.Initials,
-		instTypeId: r.InstTypeID ?? null,
-		instUnitsId: r.InstUnitsID ?? null,
-		stationTypeId: r.StationTypeID ?? null,
-		isgsId: r.ISGS_ID ?? null,
-		borDt: parseDate(r.BorDT),
-		borMethodId: r.BorMethodID ?? null,
-		comment: r.Comment ?? null
-	}));
-	for (const chunk of chunkArray(stationValues, 50)) {
+	// Elevation readings, one row per (visit, station). Each reading becomes a station version.
+	const readRows = parseNdjson<RawElevationRead>(`${dataDir}/Elevation_Reads.json`);
+	const visitDateById = new Map(visitRows.map((r) => [r.ID, parseDate(r.DT)]));
+	const readsByStation = new Map<number, (RawElevationRead & { date: string })[]>();
+	for (const r of readRows) {
+		const date = visitDateById.get(r.VisitID);
+		if (!date) throw new Error(`Elevation read for visit ${r.VisitID} has no visit date`);
+		const list = readsByStation.get(r.StationID) ?? [];
+		list.push({ ...r, date });
+		readsByStation.set(r.StationID, list);
+	}
+	for (const list of readsByStation.values()) {
+		list.sort((a, b) => a.date.localeCompare(b.date) || a.VisitID - b.VisitID);
+	}
+
+	// Stations are a slowly changing dimension, so the reading history is the version history,
+	// from earliest to latest. Version 1 keeps the legacy station ID and holds the station
+	// attributes plus the first reading; each later reading adds a version (with a new ID after
+	// the legacy IDs) valid from its visit date. Reading groups a visit did not record are
+	// carried forward from the previous version.
+	let nextVersionId = Math.max(...stationRows.map((r) => r.ID)) + 1;
+	const versionIdByVisitStation = new Map<string, number>();
+	const stationValues: (typeof schema.stations.$inferInsert)[] = [];
+	for (const r of stationRows) {
+		const attributes = {
+			siteId: r.ProjectID,
+			typeId: r.TypeID,
+			code: stationCodes.get(r.ID)!,
+			beginDt: parseDate(r.BeginDT),
+			endDt: parseDate(r.EndDT),
+			staName: r.StaName,
+			labelAlt: r.LabelAlt ?? null,
+			longitude: r.Longitude ?? null,
+			latitude: r.Latitude ?? null,
+			locationTypeId: r.LocationTypeID ?? null,
+			initials: r.Initials,
+			instTypeId: r.InstTypeID ?? null,
+			instUnitsId: r.InstUnitsID ?? null,
+			stationTypeId: r.StationTypeID ?? null,
+			isgsId: r.ISGS_ID ?? null,
+			borDt: parseDate(r.BorDT),
+			borMethodId: r.BorMethodID ?? null,
+			comment: r.Comment ?? null
+		};
+		const beginDt = attributes.beginDt;
+		const reads = readsByStation.get(r.ID) ?? [];
+
+		if (reads.length === 0) {
+			stationValues.push({
+				id: r.ID,
+				...attributes,
+				...emptyReadings(),
+				validFrom: beginDt ?? seededAt,
+				validTo: 'infinity'
+			});
+			continue;
+		}
+
+		const versions: (typeof schema.stations.$inferInsert)[] = [];
+		let readings = emptyReadings();
+		reads.forEach((read, i) => {
+			if (i > 0 && read.date === reads[i - 1].date) {
+				throw new Error(`Station ${r.ID} has two elevation reads on ${read.date}`);
+			}
+			readings = applyRead(readings, read);
+			const id = i === 0 ? r.ID : nextVersionId++;
+			const validFrom = i === 0 && beginDt && beginDt < read.date ? beginDt : read.date;
+			versionIdByVisitStation.set(`${read.VisitID}|${r.ID}`, id);
+			versions.push({ id, ...attributes, ...readings, validFrom, validTo: 'infinity' });
+		});
+		for (let i = 0; i < versions.length - 1; i++) versions[i].validTo = versions[i + 1].validFrom;
+		stationValues.push(...versions);
+	}
+
+	for (const chunk of chunkArray(stationValues, 500)) {
 		await db.insert(schema.stations).values(chunk).onConflictDoNothing();
 	}
-	console.log(`Seeded ${stationRows.length} stations`);
+	console.log(
+		`Seeded ${stationRows.length} stations as ${stationValues.length} versions ` +
+			`from ${readRows.length} elevation reads`
+	);
 
 	// Seed SO_Read → stationVisits
 	type RawSoRead = {
@@ -330,14 +485,15 @@ async function main() {
 		const level = r.Level ?? null;
 		return {
 			visitId: r.VisitID,
-			stationId: r.StationID,
+			// Link to the station version created by this visit's reading.
+			stationId: versionIdByVisitStation.get(`${r.VisitID}|${r.StationID}`) ?? r.StationID,
 			levelMeters: isGW && level != null ? level.toFixed(3) : null,
 			levelFeet: !isGW && level != null ? level.toFixed(2) : null,
 			notes: r.Note ?? null,
 			statusId: r.StatusID ?? null
 		};
 	});
-	for (const chunk of chunkArray(soReadValues, 50)) {
+	for (const chunk of chunkArray(soReadValues, 500)) {
 		await db.insert(schema.stationVisits).values(chunk).onConflictDoNothing();
 	}
 	console.log(`Seeded ${soReadRows.length} station visits`);

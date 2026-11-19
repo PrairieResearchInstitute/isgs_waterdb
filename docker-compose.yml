@@ -36,6 +36,10 @@ services:
       target: runtime
     environment:
       DATABASE_URL: postgresql://idot:idot@postgres:5432/idot
+      # adapter-node assumes https:// when ORIGIN is unset, so its CSRF check
+      # rejects every form POST from a plain-http browser session with a 403.
+      # Must match the URL you actually browse to.
+      ORIGIN: ${ORIGIN:-http://localhost:3000}
       S3_ENDPOINT: http://rustfs:9000
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-rustfsadmin}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-rustfsadmin}
