@@ -10,13 +10,16 @@ import {
 	samples
 } from '$lib/server/schema';
 import {
+	isCurrent,
 	latestVersionOf,
+	parseReadings,
 	readingColumnsOf,
 	stationVersion,
+	utcMidnightOf,
 	versionValidOn
 } from '$lib/server/stations';
 import { alias } from 'drizzle-orm/pg-core';
-import { eq, asc, and, inArray, isNull } from 'drizzle-orm';
+import { eq, asc, and, inArray, isNull, sql } from 'drizzle-orm';
 import { error, redirect, fail } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
 import { ensureBucket, uploadFile } from '$lib/server/storage';
@@ -44,7 +47,13 @@ export const load: PageServerLoad = async ({ params }) => {
 				statusId: stationVisits.statusId,
 				status: lutStatus.status,
 				notes: stationVisits.notes,
-				elevation: { validFrom: versionAtVisit.validFrom, ...readingColumnsOf(versionAtVisit) }
+				elevation: {
+					id: versionAtVisit.id,
+					validFrom: versionAtVisit.validFrom,
+					// Only the current version can be superseded by new readings.
+					isCurrent: sql<boolean>`${isCurrent(versionAtVisit)}`,
+					...readingColumnsOf(versionAtVisit)
+				}
 			})
 			.from(stationVisits)
 			.leftJoin(stationVersion, eq(stationVisits.stationId, stationVersion.id))
@@ -147,6 +156,82 @@ export const actions: Actions = {
 				notes: (data.get('notes') as string) || null
 			})
 			.where(eq(stationVisits.id, svId));
+
+		redirect(303, `/visits/${visitId}/station-visits/${svId}`);
+	},
+
+	/**
+	 * Record new elevation readings for the station as of the visit date. The current version
+	 * (the one valid on the visit date) is closed at the visit date and a new version holding
+	 * the readings starts there; the station visit is re-pointed at it so the observations
+	 * entered next belong to the new version. If the current version already starts on the
+	 * visit date (e.g. it was created by an earlier save from this visit), it is corrected in
+	 * place instead, since a version cannot be zero-length.
+	 */
+	updateElevations: async ({ request, params }) => {
+		const visitId = parseInt(params.id);
+		const svId = parseInt(params.svId);
+		const data = await request.formData();
+		const versionId = parseInt(data.get('versionId') as string);
+		if (isNaN(svId) || isNaN(versionId))
+			return fail(400, { elevationError: 'Missing station version' });
+		const readings = parseReadings(data);
+
+		const saved = await db.transaction(async (tx) => {
+			const visitAt = utcMidnightOf(visits.dt);
+			const [row] = await tx
+				.select({
+					current: versionAtVisit,
+					visitAt,
+					startsOnVisit: sql<boolean>`${versionAtVisit.validFrom} >= ${visitAt}`
+				})
+				.from(stationVisits)
+				.innerJoin(visits, eq(stationVisits.visitId, visits.id))
+				.innerJoin(stationVersion, eq(stationVisits.stationId, stationVersion.id))
+				.innerJoin(versionAtVisit, versionValidOn(versionAtVisit, stationVersion, visits.dt))
+				.where(
+					and(
+						eq(stationVisits.id, svId),
+						eq(versionAtVisit.id, versionId),
+						isCurrent(versionAtVisit)
+					)
+				)
+				.limit(1);
+			if (!row) return false;
+
+			let targetId = row.current.id;
+			if (row.startsOnVisit) {
+				const updated = await tx
+					.update(stations)
+					.set(readings)
+					.where(and(eq(stations.id, targetId), isCurrent()))
+					.returning({ id: stations.id });
+				if (updated.length === 0) return false;
+			} else {
+				const closed = await tx
+					.update(stations)
+					.set({ validTo: row.visitAt })
+					.where(and(eq(stations.id, targetId), isCurrent()))
+					.returning({ id: stations.id });
+				if (closed.length === 0) return false;
+				// eslint-disable-next-line @typescript-eslint/no-unused-vars
+				const { id, validFrom, validTo, ...attributes } = row.current;
+				const [inserted] = await tx
+					.insert(stations)
+					.values({ ...attributes, ...readings, validFrom: row.visitAt, validTo: 'infinity' })
+					.returning({ id: stations.id });
+				targetId = inserted.id;
+			}
+
+			await tx.update(stationVisits).set({ stationId: targetId }).where(eq(stationVisits.id, svId));
+			return true;
+		});
+
+		if (!saved) {
+			return fail(409, {
+				elevationError: 'This station was changed since you opened it. Reload and try again.'
+			});
+		}
 
 		redirect(303, `/visits/${visitId}/station-visits/${svId}`);
 	},

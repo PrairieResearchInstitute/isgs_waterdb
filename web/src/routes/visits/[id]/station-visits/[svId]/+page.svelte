@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { PageData } from './$types';
+	import type { PageData, ActionData } from './$types';
 	import { enhance } from '$app/forms';
 	import { closeOnSuccess } from '$lib/forms';
 	import { fly } from 'svelte/transition';
@@ -22,7 +22,7 @@
 
 	Chart.register(ScatterController, LinearScale, PointElement, LineElement, Tooltip, Legend);
 
-	let { data }: { data: PageData } = $props();
+	let { data, form }: { data: PageData; form: ActionData } = $props();
 
 	let selectedFiles = $state<File[]>([]);
 	let isDragging = $state(false);
@@ -34,6 +34,8 @@
 	let showPtdReview = $state(false);
 
 	let sampleDialogOpen = $state(false);
+
+	let elevationDialogOpen = $state(false);
 
 	// Groundwater stations record level in meters; all others in feet. The form shows a single
 	// Level input bound to the matching column with a dynamic unit label.
@@ -57,24 +59,28 @@
 		const e = data.stationVisit.elevation;
 		return [
 			{
+				key: 'so',
 				label: 'Staff Gauge Offset (SO)',
 				level: e?.soLevel,
 				statusId: e?.soStatusId,
 				note: e?.soNote
 			},
 			{
+				key: 'mpe',
 				label: 'Measuring Point Elevation (MPE)',
 				level: e?.mpeLevel,
 				statusId: e?.mpeStatusId,
 				note: e?.mpeNote
 			},
 			{
+				key: 'mpo',
 				label: 'Measuring Point Offset (MPO)',
 				level: e?.mpoLevel,
 				statusId: e?.mpoStatusId,
 				note: e?.mpoNote
 			},
 			{
+				key: 'wl',
 				label: 'Water Level (WL)',
 				level: e?.wlLevel,
 				statusId: e?.wlStatusId,
@@ -82,6 +88,7 @@
 				time: e?.wlTimeOfWl
 			},
 			{
+				key: 'lse',
 				label: 'Land Surface Elevation (LSE)',
 				level: e?.lseLevel,
 				statusId: e?.lseStatusId,
@@ -250,7 +257,12 @@
 <!-- Elevation readings at the time of the visit (read-only) -->
 <div class="mb-8">
 	<div class="mb-4">
-		<h2 class="font-heading font-bold text-xl text-il-blue">Elevation Readings at Visit</h2>
+		<div class="flex items-center justify-between">
+			<h2 class="font-heading font-bold text-xl text-il-blue">Elevation Readings at Visit</h2>
+			{#if data.stationVisit.elevation?.isCurrent}
+				<Button onclick={() => (elevationDialogOpen = true)}>Edit Elevations</Button>
+			{/if}
+		</div>
 		<p class="mt-1 text-sm font-sans text-il-storm">
 			{#if data.stationVisit.elevation?.validFrom}
 				In effect on {data.visit.dt}, from the station version valid since
@@ -551,6 +563,73 @@
 		<PtdReviewPanel records={data.ptdRecords} {isBar} onclose={() => (showPtdReview = false)} />
 	</div>
 {/if}
+
+<!-- Elevation dialog: saving creates a new station version valid from the visit date -->
+<AppDialog bind:open={elevationDialogOpen} title="Edit Elevations" maxWidth="max-w-3xl">
+	<form
+		method="POST"
+		action="?/updateElevations"
+		use:enhance={closeOnSuccess(() => (elevationDialogOpen = false))}
+		class="px-6 py-5 flex flex-col gap-5 overflow-y-auto"
+	>
+		<input type="hidden" name="versionId" value={data.stationVisit.elevation?.id ?? ''} />
+		<p class="text-sm font-sans text-il-storm">
+			Saving creates a new version of this station valid from {data.visit.dt}, and this station
+			visit is recorded against it.
+		</p>
+
+		{#each elevationRows as row (row.key)}
+			<fieldset class="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-il-cloud pt-4">
+				<legend class="font-heading font-semibold text-sm text-il-blue pr-2">{row.label}</legend>
+				<TextField
+					id="elev-{row.key}-level"
+					name="{row.key}Level"
+					label="Level"
+					type="number"
+					step="any"
+					value={row.level ?? ''}
+				/>
+				<SelectField
+					id="elev-{row.key}-status"
+					name="{row.key}StatusId"
+					label="Status"
+					value={row.statusId ?? ''}
+				>
+					<option value="">— None —</option>
+					{#each data.statuses as s (s.id)}
+						<option value={s.id}>{s.status}</option>
+					{/each}
+				</SelectField>
+				{#if row.key === 'wl'}
+					<TextField
+						id="elev-wl-time"
+						name="wlTimeOfWl"
+						label="Time"
+						type="time"
+						lang="en-GB"
+						value={row.time ?? ''}
+					/>
+				{/if}
+				<TextField
+					id="elev-{row.key}-note"
+					name="{row.key}Note"
+					label="Note"
+					value={row.note ?? ''}
+					class={row.key === 'wl' ? 'sm:col-span-3' : ''}
+				/>
+			</fieldset>
+		{/each}
+
+		{#if form?.elevationError}
+			<p class="text-sm font-sans text-il-orange" role="alert">{form.elevationError}</p>
+		{/if}
+
+		<div class="flex items-center justify-between pt-2">
+			<Button variant="secondary" onclick={() => (elevationDialogOpen = false)}>Cancel</Button>
+			<Button type="submit" class="px-5">Save</Button>
+		</div>
+	</form>
+</AppDialog>
 
 <!-- Sample dialog -->
 <AppDialog bind:open={sampleDialogOpen} title="Add Sample">
