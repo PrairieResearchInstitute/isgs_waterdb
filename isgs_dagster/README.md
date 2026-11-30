@@ -57,6 +57,26 @@ dg dev
 
 Open http://localhost:3000 in your browser to see the project.
 
+Run it from this directory: `dagster.yaml` here is the **development** instance
+config, and `dg dev` only finds it in the current working directory. It leaves
+`run_launcher` unset, so runs execute as subprocesses of the code server `dg dev`
+already started -- no Docker socket, no image rebuild between edits. Production
+uses `DockerRunLauncher` instead, configured in `deploy/dagster.yaml.example`.
+
+The two never collide. With `DAGSTER_HOME` unset, `dagster dev` puts storage in a
+throwaway `.tmp_dagster_home_*` directory but reads config from the cwd; the
+deployment sets `DAGSTER_HOME`, so it reads `$DAGSTER_HOME/dagster.yaml` and
+never looks at the cwd. `.dockerignore` also keeps the dev file out of the image.
+
+Because dev storage is that temp directory, run history, sensor cursors, and
+dynamic partitions are discarded when `dg dev` exits -- the sensors re-scan from
+scratch on the next start. To keep them, point `DAGSTER_HOME` at this directory
+so Dagster reads the same `dagster.yaml`:
+
+```bash
+DAGSTER_HOME=$PWD dg dev     # writes history/, storage/, schedules/ here
+```
+
 ## Configuration
 
 Copy `.env.example` to `.env` and fill it in. All seven variables are required at
@@ -69,6 +89,34 @@ runtime -- the resources in `src/isgs_dagster/resources.py` resolve them through
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | RustFS/MinIO, bucket `watershed` -- uploads from the web app |
 | `TAIGA_ENDPOINT`, `TAIGA_ACCESS_KEY`, `TAIGA_SECRET_KEY` | external NCSA S3, bucket `graphing-data` |
 | `ISGS_SCRATCH_DIR` | optional; where `processed_graph_files` writes CSVs (defaults to `<repo>/scratch`) |
+
+## Barologger reader for algorithm development
+
+`src/isgs_dagster/baro.py` is the BaroTROLL CSV reader the `BaroCorrectedLevels`
+asset uses. It has no Dagster dependency, so it can be used to develop and
+validate barometric correction algorithms against local files. To summarise a
+file (from the repo root; `uv` builds the environment on first run):
+
+```bash
+uv run isgs_dagster/scripts/read_baro.py "data/IllinoisBeach Example/INS_2_BAROLT_BARO_20260421.csv"
+```
+
+To use the reader from your own code or a notebook:
+
+```bash
+uv run --with-editable ./isgs_dagster jupyter lab
+```
+
+```python
+from pathlib import Path
+from isgs_dagster.baro import read_baro_file
+
+baro_log = read_baro_file(Path("INS_2_BAROLT_BARO_20260421.csv"))
+```
+
+`baro_log` carries the device, site, serial number, time zone and declared
+record count, plus `readings` (timestamp, elapsed seconds, temperature °C,
+barometric pressure PSI). Timestamps are naive, in the logger's `time_zone`.
 
 ## Docker
 
