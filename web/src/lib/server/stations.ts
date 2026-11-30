@@ -1,6 +1,6 @@
 import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { alias, type AnyPgColumn } from 'drizzle-orm/pg-core';
-import { stations } from './schema';
+import { stations, type NewStation } from './schema';
 
 /**
  * `stations` is a type 2 slowly changing dimension: every version of a station shares the
@@ -80,6 +80,51 @@ export function latestVersionOf(version: typeof stationVersion): SQL {
 }
 
 /**
+ * The instant a 'YYYY-MM-DD' date column marks: UTC midnight, the same instant the seed uses
+ * for a reading's valid_from.
+ */
+export function utcMidnightOf(date: AnyPgColumn): SQL<string> {
+	return sql<string>`(${date}::date::timestamp AT TIME ZONE 'UTC')`;
+}
+
+export type Readings = Pick<NewStation, ReadingKey>;
+
+/**
+ * Elevation readings posted by a form whose field names are the reading keys (`soLevel`,
+ * `soStatusId`, `soNote`, …, `wlTimeOfWl`). Blank fields become null.
+ */
+export function parseReadings(data: FormData): Readings {
+	const text = (key: ReadingKey) => ((data.get(key) as string | null) ?? '').trim() || null;
+	const level = (key: ReadingKey) => {
+		const raw = text(key);
+		const n = raw == null ? NaN : Number(raw);
+		return Number.isFinite(n) ? n : null;
+	};
+	const statusId = (key: ReadingKey) => {
+		const n = parseInt(text(key) ?? '');
+		return isNaN(n) ? null : n;
+	};
+	return {
+		soLevel: level('soLevel'),
+		soStatusId: statusId('soStatusId'),
+		soNote: text('soNote'),
+		mpeLevel: level('mpeLevel'),
+		mpeStatusId: statusId('mpeStatusId'),
+		mpeNote: text('mpeNote'),
+		mpoLevel: level('mpoLevel'),
+		mpoStatusId: statusId('mpoStatusId'),
+		mpoNote: text('mpoNote'),
+		wlLevel: level('wlLevel'),
+		wlStatusId: statusId('wlStatusId'),
+		wlNote: text('wlNote'),
+		wlTimeOfWl: text('wlTimeOfWl'),
+		lseLevel: level('lseLevel'),
+		lseStatusId: statusId('lseStatusId'),
+		lseNote: text('lseNote')
+	};
+}
+
+/**
  * Join condition from a station version row to the version of the same station that was
  * valid on `date` (a 'YYYY-MM-DD' column, read as UTC midnight, the same instant the seed
  * uses for a reading's valid_from). A reading taken on that date is therefore included.
@@ -89,7 +134,7 @@ export function versionValidOn(
 	version: typeof stationVersion,
 	date: AnyPgColumn
 ): SQL {
-	const at = sql`(${date}::date::timestamp AT TIME ZONE 'UTC')`;
+	const at = utcMidnightOf(date);
 	return and(
 		eq(table.siteId, version.siteId),
 		eq(table.code, version.code),
