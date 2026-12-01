@@ -29,8 +29,14 @@ def baro_corrected_levels(
             f"but {len(baro_log.readings)} were read"
         )
 
-    # TODO: apply the barometric correction to the station visit's water level
-    # readings and persist the result.
+    if baro_log.temperature_spline is None:
+        context.log.warning(f"{config.uri} has too few temperature readings for a spline")
+
+    # TODO: read this visit's `pressure_temperature_depth` rows, convert each
+    # naive timestamp to UTC epoch ms (`isgs_dagster.winsitu.to_utc_ms`, with the
+    # level logger's time zone), build `isgs_dagster.baro.DepthReading`s, run
+    # `compensate_depths(baro_log, readings)` and write `compensated_depth_m`
+    # back. The algorithm itself is `isgs_dagster.baro.compensate_depth`.
     context.log.info(
         f"Read {len(baro_log.readings)} baro readings for "
         f"station_visit_id={config.station_visit_id}"
@@ -47,4 +53,8 @@ def baro_corrected_levels(
     if baro_log.readings:
         metadata["first_reading"] = baro_log.readings[0].timestamp.isoformat()
         metadata["last_reading"] = baro_log.readings[-1].timestamp.isoformat()
+    temperatures = [r.temperature_c for r in baro_log.readings if r.temperature_c is not None]
+    if temperatures:
+        metadata["temperature_min_c"] = min(temperatures)
+        metadata["temperature_max_c"] = max(temperatures)
     return dg.MaterializeResult(metadata=metadata)
