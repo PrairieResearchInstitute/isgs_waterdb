@@ -39,6 +39,9 @@ COPY --from=builder /app/web/package.json ./
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
 ENV PORT=3000
+# adapter-node rejects request bodies over 512K by default, which is too small
+# for uploaded PTD/CSV files. Override at runtime if larger uploads are needed.
+ENV BODY_SIZE_LIMIT=25M
 
 EXPOSE 3000
 

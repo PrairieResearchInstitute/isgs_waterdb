@@ -95,7 +95,9 @@ runtime -- the resources in `src/isgs_dagster/resources.py` resolve them through
 `src/isgs_dagster/baro.py` is the BaroTROLL CSV reader the `BaroCorrectedLevels`
 asset uses. It has no Dagster dependency, so it can be used to develop and
 validate barometric correction algorithms against local files. To summarise a
-file (from the repo root; `uv` builds the environment on first run):
+file, run its quality checks and write diagnostic plots to
+`./<csv name>_diagnostics/diagnostics.png` (from the repo root; `uv` builds the
+environment on first run; `--show` opens the plots instead):
 
 ```bash
 uv run isgs_dagster/scripts/read_baro.py "data/IllinoisBeach Example/INS_2_BAROLT_BARO_20260421.csv"
@@ -115,8 +117,40 @@ baro_log = read_baro_file(Path("INS_2_BAROLT_BARO_20260421.csv"))
 ```
 
 `baro_log` carries the device, site, serial number, time zone and declared
-record count, plus `readings` (timestamp, elapsed seconds, temperature °C,
-barometric pressure PSI). Timestamps are naive, in the logger's `time_zone`.
+record count, plus `readings` (logger timestamp, UTC epoch milliseconds,
+elapsed seconds, temperature °C, barometric pressure PSI) and
+`pressure_spline`: a scipy `PchipInterpolator` of pressure over UTC epoch ms
+(shape-preserving, so it never overshoots between readings), so
+`baro_log.pressure_spline(utc_ms)` gives PSI at any instant in the logged range
+(NaN outside it). `baro_log.temperature_spline(utc_ms)` does the same for
+temperature in °C, and is `None` when the log has fewer than two temperature
+readings. The logger clock ignores daylight saving time, so a
+"Central Standard Time" log is converted at a fixed UTC−6.
+
+### Depth compensation
+
+The function to implement is `compensate_depth` in `src/isgs_dagster/baro.py`.
+It receives one level-logger reading's depth (m) and temperature (°C) plus the
+barologger's pressure (PSI) and temperature (°C) at that instant, and returns
+the compensated depth. Until it is written it returns the depth unchanged.
+`compensate_depths(baro_log, readings)` runs it over a series and is what the
+`BaroCorrectedLevels` asset will call.
+
+To run it over a level logger export and compare the result with WinSitu's own
+baro merge of the same log:
+
+```bash
+uv run isgs_dagster/scripts/read_baro.py \
+    data/BaroMerge/INS_98_BAR98_BARO_20260225.csv \
+    data/BaroMerge/INS_98_A_SW_20260225_RAW.csv \
+    --expected data/BaroMerge/INS_98_A_SW_20260225_BAROMERGED.csv
+```
+
+This adds compensation checks to the output and writes `compensated.csv` (one
+row per level reading, with the expected depth and difference) and
+`compensation.png`. `src/isgs_dagster/level.py` reads both the raw and
+baro-merged level exports; `src/isgs_dagster/winsitu.py` holds the WinSitu
+parsing they share with the baro reader.
 
 ## Docker
 
