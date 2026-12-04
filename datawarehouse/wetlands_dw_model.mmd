@@ -1,0 +1,334 @@
+erDiagram
+    dim_project ||--o{ dim_site : "project_key"
+    dim_project ||--o{ dim_station : "project_key"
+    dim_site ||--o{ dim_station : "site_key"
+    dim_project ||--o{ station_code_alias : "project_key"
+    dim_station ||--o{ station_code_alias : "station_key"
+    dim_station ||--o{ dim_deployment : "station_key"
+    dim_instrument_type ||--o{ dim_deployment : "instrument_type_key"
+    dim_project ||--o{ dim_visit : "project_key"
+    dim_visit ||--o{ bridge_visit_crew : "visit_key"
+    dim_crew_member ||--o{ bridge_visit_crew : "crew_member_key"
+    dim_station ||--o{ station_elevation_history : "station_key"
+    dim_source_file ||--o{ station_elevation_history : "source_file_key"
+    dim_station ||--o{ sensor_offset_history : "station_key"
+    dim_instrument_type ||--o{ sensor_offset_history : "instrument_type_key"
+    dim_source_file ||--o{ sensor_offset_history : "source_file_key"
+    dim_project ||--o{ growing_season : "project_key"
+    dim_date ||--o{ fact_manual_water_reading : "date_key"
+    dim_station ||--o{ fact_manual_water_reading : "station_key"
+    dim_project ||--o{ fact_manual_water_reading : "project_key"
+    dim_visit ||--o{ fact_manual_water_reading : "visit_key"
+    dim_instrument_type ||--o{ fact_manual_water_reading : "instrument_type_key"
+    dim_read_status ||--o{ fact_manual_water_reading : "read_status_key"
+    dim_source_file ||--o{ fact_manual_water_reading : "source_file_key"
+    dim_date ||--o{ fact_logger_water_level : "date_key"
+    dim_station ||--o{ fact_logger_water_level : "station_key"
+    dim_project ||--o{ fact_logger_water_level : "project_key"
+    dim_instrument_type ||--o{ fact_logger_water_level : "instrument_type_key"
+    dim_deployment ||--o{ fact_logger_water_level : "deployment_key"
+    dim_qa_flag ||--o{ fact_logger_water_level : "qa_flag_key"
+    dim_source_file ||--o{ fact_logger_water_level : "source_file_key"
+    dim_date ||--o{ fact_sensor_reading : "date_key"
+    dim_station ||--o{ fact_sensor_reading : "station_key"
+    dim_project ||--o{ fact_sensor_reading : "project_key"
+    dim_instrument_type ||--o{ fact_sensor_reading : "instrument_type_key"
+    dim_parameter ||--o{ fact_sensor_reading : "parameter_key"
+    dim_sensor_position ||--o{ fact_sensor_reading : "sensor_position_key"
+    dim_deployment ||--o{ fact_sensor_reading : "deployment_key"
+    dim_qa_flag ||--o{ fact_sensor_reading : "qa_flag_key"
+    dim_source_file ||--o{ fact_sensor_reading : "source_file_key"
+    dim_date ||--o{ fact_precip_tip : "date_key"
+    dim_station ||--o{ fact_precip_tip : "station_key"
+    dim_project ||--o{ fact_precip_tip : "project_key"
+    dim_deployment ||--o{ fact_precip_tip : "deployment_key"
+    dim_source_file ||--o{ fact_precip_tip : "source_file_key"
+    dim_date ||--o{ fact_precip_daily : "date_key"
+    dim_station ||--o{ fact_precip_daily : "station_key"
+    dim_project ||--o{ fact_precip_daily : "project_key"
+    dim_instrument_type ||--o{ fact_precip_daily : "instrument_type_key"
+    dim_source_file ||--o{ fact_precip_daily : "source_file_key"
+    dim_date ||--o{ fact_soil_temperature_manual : "date_key"
+    dim_station ||--o{ fact_soil_temperature_manual : "station_key"
+    dim_project ||--o{ fact_soil_temperature_manual : "project_key"
+    dim_read_status ||--o{ fact_soil_temperature_manual : "read_status_key"
+    dim_source_file ||--o{ fact_soil_temperature_manual : "source_file_key"
+    dim_visit ||--o{ fact_site_visit : "visit_key"
+    dim_date ||--o{ fact_site_visit : "date_key"
+    dim_project ||--o{ fact_site_visit : "project_key"
+    dim_source_file {
+        int source_file_key PK
+        varchar file_path
+        varchar folder_name
+        smallint isgs_project_num
+        date query_window_start
+        date query_window_end
+        timestamp workbook_created
+        timestamp workbook_modified
+        varchar created_by
+        varchar last_modified_by
+        varchar variant
+        smallint precedence_rank
+        varchar file_sha256
+        int load_batch_id
+    }
+    dim_date {
+        int date_key PK
+        date full_date
+        smallint year
+        tinyint quarter
+        tinyint month
+        varchar month_name
+        tinyint day_of_month
+        smallint day_of_year
+        tinyint iso_week
+        tinyint day_of_week
+        varchar day_name
+        bool is_weekend
+        smallint monitoring_year
+        varchar monitoring_year_label
+        tinyint month_of_monitoring_year
+        varchar met_season
+    }
+    dim_project {
+        int project_key PK
+        smallint isgs_project_num
+        varchar project_name
+        varchar idot_district
+        varchar county
+        double latitude
+        double longitude
+        varchar project_type
+        date first_obs_date
+        date last_obs_date
+        varchar monitoring_status
+    }
+    dim_site {
+        int site_key PK
+        int project_key FK
+        varchar site_code
+        varchar site_name
+        double latitude
+        double longitude
+    }
+    dim_station {
+        int station_key PK
+        int project_key FK
+        int site_key FK
+        varchar station_code
+        varchar station_kind
+        varchar code_prefix
+        varchar nest_number
+        varchar depth_class
+        varchar depth_class_desc
+        tinyint replacement_seq
+        int predecessor_station_key FK
+        double well_depth_m
+        double screen_top_m
+        double screen_bottom_m
+        double latitude
+        double longitude
+        date install_date
+        date decommission_date
+        date first_obs_date
+        date last_obs_date
+    }
+    station_code_alias {
+        int project_key PK,FK
+        varchar code_raw PK
+        int station_key FK
+        varchar instrument_type_code
+        int first_seen_file_key
+        int last_seen_file_key
+    }
+    dim_instrument_type {
+        int instrument_type_key PK
+        varchar instrument_type_code
+        varchar method
+        varchar manufacturer
+        varchar model_family
+        varchar description
+    }
+    dim_deployment {
+        int deployment_key PK
+        int station_key FK
+        int instrument_type_key FK
+        date download_date
+        time download_time
+        timestamp first_obs_ts
+        timestamp last_obs_ts
+        int n_observations
+        smallint nominal_interval_min
+        varchar baro_compensation
+        varchar logger_serial
+    }
+    dim_read_status {
+        smallint read_status_key PK
+        varchar status_code
+        varchar status_text
+        bool was_read
+        bool has_numeric_value
+        varchar hydro_interpretation
+    }
+    dim_qa_flag {
+        int qa_flag_key PK
+        varchar note_text
+        varchar category
+        double threshold_m
+        bool value_excluded
+        varchar hydro_interpretation
+        bool reviewed
+    }
+    dim_parameter {
+        smallint parameter_key PK
+        varchar parameter_code
+        varchar parameter_name
+        varchar unit
+        varchar source_column
+    }
+    dim_sensor_position {
+        tinyint sensor_position_key PK
+        tinyint position_no
+        double depth_cm
+    }
+    dim_crew_member {
+        int crew_member_key PK
+        varchar initials
+        varchar full_name
+    }
+    dim_visit {
+        int visit_key PK
+        int project_key FK
+        date visit_date
+        varchar visit_note
+        varchar origin
+    }
+    bridge_visit_crew {
+        int visit_key PK,FK
+        int crew_member_key PK,FK
+    }
+    station_elevation_history {
+        int station_elev_id PK
+        int station_key FK
+        date valid_from_date
+        date valid_to_date
+        double ground_surface_elev_m
+        double measuring_point_elev_m
+        double stickup_m
+        varchar origin
+        int n_supporting_readings
+        int source_file_key FK
+        bool is_current
+    }
+    sensor_offset_history {
+        int sensor_offset_id PK
+        int station_key FK
+        int instrument_type_key FK
+        timestamp valid_from_ts
+        timestamp valid_to_ts
+        double sensor_reference_elev_m
+        varchar origin
+        int n_supporting_obs
+        int source_file_key FK
+    }
+    dim_hydrology_criterion {
+        smallint criterion_key PK
+        varchar criterion_code
+        double depth_threshold_m
+        double min_pct_growing_season
+        smallint min_consecutive_days
+        varchar reference
+    }
+    growing_season {
+        int project_key PK,FK
+        smallint calendar_year PK
+        date start_date
+        date end_date
+        varchar method
+    }
+    fact_manual_water_reading {
+        int date_key PK,FK
+        int station_key PK,FK
+        int project_key FK
+        int visit_key FK
+        int instrument_type_key FK
+        smallint read_status_key FK
+        time reading_time
+        double water_level_elev_m
+        double depth_to_water_m
+        varchar reading_note
+        int source_file_key FK
+        smallint n_source_versions
+        bool has_version_conflict
+        int load_batch_id
+    }
+    fact_logger_water_level {
+        timestamp obs_ts
+        int date_key FK
+        int station_key FK
+        int project_key FK
+        int instrument_type_key FK
+        int deployment_key FK
+        int qa_flag_key FK
+        double water_level_m
+        double water_temp_c
+        int source_file_key FK
+        smallint n_source_versions
+        bool has_version_conflict
+        int load_batch_id
+    }
+    fact_sensor_reading {
+        timestamp obs_ts
+        int date_key FK
+        int station_key FK
+        int project_key FK
+        int instrument_type_key FK
+        smallint parameter_key FK
+        tinyint sensor_position_key FK
+        int deployment_key FK
+        int qa_flag_key FK
+        double value
+        int source_file_key FK
+        smallint n_source_versions
+        int load_batch_id
+    }
+    fact_precip_tip {
+        timestamp obs_ts PK
+        int date_key FK
+        int station_key PK,FK
+        int project_key FK
+        int deployment_key FK
+        double depth_in
+        int source_file_key FK
+        int load_batch_id
+    }
+    fact_precip_daily {
+        int date_key PK,FK
+        int station_key PK,FK
+        int project_key FK
+        int instrument_type_key FK
+        double precip_in
+        double precip_mm
+        int n_tips
+        varchar derivation
+        bool is_suspect
+        int source_file_key FK
+        int load_batch_id
+    }
+    fact_soil_temperature_manual {
+        int date_key PK,FK
+        int station_key PK,FK
+        int project_key FK
+        smallint read_status_key FK
+        double soil_temp_c
+        int source_file_key FK
+    }
+    fact_site_visit {
+        int visit_key PK,FK
+        int date_key FK
+        int project_key FK
+        smallint n_crew
+        smallint n_stations_read
+        smallint n_stations_not_read
+        smallint n_loggers_downloaded
+    }
