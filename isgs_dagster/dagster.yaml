@@ -1,0 +1,38 @@
+# Development instance config, read by `uv run dg dev`.
+#
+# `dagster dev` builds its instance with InstanceRef.from_dir(<temp dir>,
+# config_dir=os.getcwd()) when DAGSTER_HOME is unset -- storage goes to the
+# throwaway .tmp_dagster_home_* directory, but *this* file supplies the config.
+# So it applies automatically as long as you run `dg dev` from this directory,
+# and nothing here leaks into the deployment: the production stack sets
+# DAGSTER_HOME, which makes Dagster read $DAGSTER_HOME/dagster.yaml instead, and
+# the Dockerfile never copies this file into the image.
+#
+# The production counterpart is deploy/dagster.yaml.example.
+
+# No `run_launcher` block on purpose. The default is DefaultRunLauncher, which
+# executes each run as a subprocess of the code server `dg dev` already started
+# -- no Docker socket, no DAGSTER_CURRENT_IMAGE, no image rebuild between edits.
+# Production overrides this with DockerRunLauncher.
+
+# No `storage` block either: SQLite inside the temp DAGSTER_HOME. That means run
+# history, sensor cursors, and dynamic partitions are wiped every time `dg dev`
+# exits, so sensors re-scan from scratch on the next start. If you need them to
+# survive a restart, set DAGSTER_HOME to a stable directory and copy this file
+# there -- keep it out of the repo, or point DAGSTER_HOME at this directory so
+# Dagster finds this file (it warns when DAGSTER_HOME is set somewhere else and
+# a dagster.yaml is sitting in the cwd unused).
+
+# Worth keeping in dev even though the launcher differs: discover_s3_folders can
+# emit up to 25 RunRequests in one 30s tick, and without a run coordinator the
+# default is DefaultRunCoordinator, which submits all of them at once. Locally
+# that is 25 subprocesses each loading whole .xlsx workbooks into memory. These
+# limits are what make processed_graph_files' op_tags={"warehouse": "in_use"}
+# mean anything; `dg dev` runs the daemon, so QueuedRunCoordinator works here.
+run_queue:
+  # Lower than production's 8 -- this is sharing a laptop with everything else.
+  max_concurrent_runs: 4
+  tag_concurrency_limits:
+    - key: warehouse
+      value: in_use
+      limit: 2

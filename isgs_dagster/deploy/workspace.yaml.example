@@ -1,0 +1,10 @@
+# Reference workspace.yaml for the docker-compose deployment.
+#
+# Bind-mount at $DAGSTER_HOME/workspace.yaml on the webserver and daemon. Points
+# at the long-lived code location container by its compose service name; the
+# image's default CMD serves gRPC on 4000.
+load_from:
+  - grpc_server:
+      host: dagster-code
+      port: 4000
+      location_name: isgs_dagster

@@ -101,8 +101,6 @@ service names for the first six — match whatever the web service already uses.
 | `DATABASE_URL` | `postgresql://<user>:<pw>@<postgres-service>:5432/<app-db>` — the **application** database, not the `dagster` one |
 | `S3_ENDPOINT` | the existing object store, e.g. `http://<objectstore-service>:9000` |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | existing object store credentials |
-| `TAIGA_ENDPOINT` | `https://taiga-dtn-s3.ncsa.illinois.edu:51014` (external; needs egress on 51014) |
-| `TAIGA_ACCESS_KEY` / `TAIGA_SECRET_KEY` | Taiga credentials — ask me, these are not in the existing stack |
 
 Plus `DAGSTER_PG_PASSWORD` if `dagster.yaml` reads the storage password from the
 environment, and `DAGSTER_HOME` on the webserver and daemon.
@@ -188,15 +186,6 @@ webserver reaches the run launcher for run termination and `canTerminate`.
 - **`restart: unless-stopped`** on all three Dagster services, and log rotation so
   the daemon's 30-second sensor ticks do not fill the disk.
 
-## One thing to verify before first deploy
-
-`TAIGA_ENDPOINT` is an internal NCSA host on port 51014. boto3 uses botocore's
-bundled CA list, so if that host presents a certificate from a non-public CA,
-every object fetch fails. Check with
-`openssl s_client -connect taiga-dtn-s3.ncsa.illinois.edu:51014`. If it needs a
-private CA, mount the CA bundle and set `AWS_CA_BUNDLE` — including in
-`run_launcher.config.env_vars` and `container_kwargs.volumes`, or runs will fail
-while the long-lived services look healthy.
 
 ## Deliverables
 

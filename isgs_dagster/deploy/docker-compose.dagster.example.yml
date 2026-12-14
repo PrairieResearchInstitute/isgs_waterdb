@@ -1,0 +1,104 @@
+# Reference compose fragment for the deployment repo. NOT used by this project's
+# root docker-compose.yml -- copy the pieces you need into the stack that runs on
+# the VM, alongside the postgres and rustfs services.
+#
+# All three services run the SAME image and differ only by `command`. A fourth
+# kind of container appears at runtime: DockerRunLauncher creates one per run from
+# this same image, which is why the tag below must be one the VM's Docker daemon
+# can actually pull (the -dagster GHCR package defaults to private).
+
+x-image: &image ghcr.io/prairieresearchinstitute/isgs_waterdb-dagster:${DAGSTER_TAG:?set DAGSTER_TAG}
+
+# Every service gets the full set. The code server needs them because resources
+# resolve dg.EnvVar at init time; the DAEMON needs them because the bare `KEY`
+# entries in dagster.yaml's run_launcher.env_vars are copied from the launching
+# process and parse_env_var raises on an unset name.
+x-dagster-env: &dagster-env
+  DATABASE_URL: postgresql://idot:idot@postgres:5432/idot
+  S3_ENDPOINT: http://rustfs:9000
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+  TAIGA_ENDPOINT: ${TAIGA_ENDPOINT:?}
+  TAIGA_ACCESS_KEY: ${TAIGA_ACCESS_KEY:?}
+  TAIGA_SECRET_KEY: ${TAIGA_SECRET_KEY:?}
+  DAGSTER_PG_PASSWORD: ${DAGSTER_PG_PASSWORD:?}
+  ISGS_SCRATCH_DIR: /scratch
+
+services:
+  # The code location. Serves the definitions over gRPC; this is the image's
+  # default CMD. Deliberately gets NO DAGSTER_HOME and no config mounts -- it
+  # never touches instance storage.
+  dagster-code:
+    image: *image
+    init: true
+    environment:
+      <<: *dagster-env
+      # This is how DockerRunLauncher learns which image to start for a run: the
+      # code server stamps it onto every job origin it hands out. Must be the
+      # fully qualified tag, including the -dagster suffix.
+      DAGSTER_CURRENT_IMAGE: *image
+    volumes:
+      - dagster_scratch:/scratch
+    healthcheck:
+      # No curl in python:slim -- use dagster's own probe.
+      test: ["CMD", "dagster", "api", "grpc-health-check", "-p", "4000", "-h", "127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  dagster-webserver:
+    image: *image
+    init: true
+    command: dagster-webserver -h 0.0.0.0 -p 3000 -w /opt/dagster/dagster_home/workspace.yaml
+    environment:
+      <<: *dagster-env
+      DAGSTER_HOME: /opt/dagster/dagster_home
+    volumes:
+      - ./dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro
+      - ./workspace.yaml:/opt/dagster/dagster_home/workspace.yaml:ro
+      # Shared with run containers so op stdout/stderr written by the default
+      # compute log manager is readable in the UI.
+      - dagster_storage:/opt/dagster/dagster_home/storage
+      # The webserver needs the socket too, not just the daemon: it reaches
+      # run_launcher for run termination and canTerminate.
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      # 3001, not 3000 -- the SvelteKit web service already publishes 3000.
+      - "${DAGSTER_WEBSERVER_PORT:-3001}:3000"
+    depends_on:
+      dagster-code:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Required, not optional: all three sensors tick every 30s and only the daemon
+  # runs them. Without it nothing is ever ingested.
+  dagster-daemon:
+    image: *image
+    init: true
+    command: dagster-daemon run
+    environment:
+      <<: *dagster-env
+      DAGSTER_HOME: /opt/dagster/dagster_home
+    volumes:
+      - ./dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro
+      - ./workspace.yaml:/opt/dagster/dagster_home/workspace.yaml:ro
+      - dagster_storage:/opt/dagster/dagster_home/storage
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      dagster-code:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  # `name:` is pinned deliberately. These same volumes are mounted into run
+  # containers via run_launcher.container_kwargs.volumes in dagster.yaml, and that
+  # goes through the raw Docker API, which knows nothing about Compose's
+  # "<project>_" name prefixing. Without an explicit name, Compose would create
+  # `<project>_dagster_storage` here while the run container mounted a *different*
+  # volume literally named `dagster_storage` -- so op logs and CSV output would
+  # silently land somewhere the webserver cannot see.
+  dagster_scratch:
+    name: dagster_scratch
+  dagster_storage:
+    name: dagster_storage

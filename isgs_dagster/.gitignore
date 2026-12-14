@@ -204,3 +204,9 @@ __marimo__/
 
 # Ephemeral DAGSTER_HOME dirs created by `dg dev`
 .tmp_dagster_home_*
+# Written into this directory only when you run `DAGSTER_HOME=$PWD dg dev` to
+# keep run history and sensor cursors across restarts. dagster.yaml itself IS
+# committed -- it is the development instance config.
+/history/
+/schedules/
+/storage/

@@ -1,0 +1,93 @@
+# PRODUCTION reference dagster.yaml for the docker-compose deployment.
+#
+# The development counterpart is ../dagster.yaml, which `dg dev` picks up from
+# the project directory. It deliberately omits the run_launcher block below so
+# development gets the default in-process launcher instead of Docker.
+#
+# NOTHING IN THE IMAGE READS THIS FILE. It is committed here so the deployment
+# repo has a correct starting point. Copy it next to your docker-compose.yaml and
+# bind-mount it at $DAGSTER_HOME/dagster.yaml on the webserver and daemon
+# services. Run containers do NOT need it -- DockerRunLauncher serializes the
+# whole InstanceRef into the container's argv.
+
+# Instance storage must be Postgres, not the default SQLite: the webserver,
+# daemon, and every run container are separate processes that all need to read
+# and write the same run/event/schedule tables. The `dagster` database is already
+# created by this repo's seeder image (`CREATE DATABASE dagster`).
+storage:
+  postgres:
+    postgres_db:
+      hostname: postgres
+      username: idot
+      password:
+        env: DAGSTER_PG_PASSWORD
+      db_name: dagster
+      port: 5432
+
+run_launcher:
+  module: dagster_docker
+  class: DockerRunLauncher
+  config:
+    # Run containers start with an EMPTY environment apart from what is listed
+    # here plus DAGSTER_RUN_JOB_NAME. All three resources in resources.py resolve
+    # dg.EnvVar(...) at init time *inside the run container*, so every variable
+    # they touch has to appear below.
+    #
+    # The bare `KEY` form copies the value from the launching process. That means
+    # the DAEMON service also needs all of these set, even though it never uses
+    # them -- dagster._core.utils.parse_env_var raises if a bare name is unset.
+    env_vars:
+      - DATABASE_URL
+      - S3_ENDPOINT
+      - S3_ACCESS_KEY
+      - S3_SECRET_KEY
+      - TAIGA_ENDPOINT
+      - TAIGA_ACCESS_KEY
+      - TAIGA_SECRET_KEY
+      - DAGSTER_PG_PASSWORD
+      - ISGS_SCRATCH_DIR
+    # Only the first network is attached at container creation; the rest are
+    # connected afterwards. Spell the compose network name explicitly -- it is
+    # usually "<project-directory>_default".
+    networks:
+      - isgs_waterdb_default
+    container_kwargs:
+      # `image`, `environment`, and `network` are rejected here by
+      # validate_docker_config -- use the config keys above instead.
+      auto_remove: true
+      # These are raw Docker volume names, NOT Compose service-scoped ones: the
+      # launcher talks to the Docker API directly. The compose file must pin
+      # matching `name:` values or these will resolve to different volumes than
+      # the ones the webserver and daemon mount.
+      volumes:
+        # processed_graph_files writes CSVs to ISGS_SCRATCH_DIR. Without this the
+        # run container is torn down and the output is lost.
+        - dagster_scratch:/scratch
+        # The default compute log manager writes op stdout/stderr under
+        # $DAGSTER_HOME/storage/compute_logs. That path travels in the
+        # InstanceRef into the run container's throwaway filesystem, so without a
+        # shared volume the logs vanish and the UI shows nothing for every run.
+        - dagster_storage:/opt/dagster/dagster_home/storage
+
+# `run_queue` is shorthand for QueuedRunCoordinator, which avoids naming the
+# module path by hand.
+#
+# processed_graph_files carries op_tags={"warehouse": "in_use"}, and
+# discover_s3_folders can emit up to 25 RunRequests in a single 30s tick. Without
+# these limits that is 25 simultaneous containers, each loading whole .xlsx
+# workbooks into memory. This block is what makes that op tag mean something --
+# do not drop it.
+run_queue:
+  max_concurrent_runs: 8
+  tag_concurrency_limits:
+    - key: warehouse
+      value: in_use
+      limit: 2
+
+# Sensor cursors and dynamic partitions live in instance storage, so they survive
+# restarts via Postgres above. Retention only trims the event log.
+retention:
+  schedule:
+    purge_after_days: 90
+  sensor:
+    purge_after_days: 90
