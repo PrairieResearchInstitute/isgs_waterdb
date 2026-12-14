@@ -29,6 +29,8 @@ export const lutCountyNames = pgTable('lut_county_names', {
 
 export const sites = pgTable('sites', {
 	id: serial('id').primaryKey(),
+	// Projects.ID in the Access database this site was ingested from (null if created in the app).
+	legacyId: integer('legacy_id').unique('sites_legacy_id_uq'),
 	isgsNum: text('isgs_num'),
 	idotName: text('idot_name'),
 	isgsName: text('isgs_name').notNull(),
@@ -48,6 +50,8 @@ export const lutcInitials = pgTable('lutc_initials', {
 
 export const visits = pgTable('visits', {
 	id: serial('id').primaryKey(),
+	// Visits.ID in the Access database (null if created in the app).
+	legacyId: integer('legacy_id').unique('visits_legacy_id_uq'),
 	siteId: integer('site_id')
 		.notNull()
 		.references(() => sites.id),
@@ -110,6 +114,9 @@ export const stations = pgTable(
 	'stations',
 	{
 		id: serial('id').primaryKey(),
+		// Stations.ID in the Access database, shared by every version of the station (null if
+		// created in the app).
+		legacyId: integer('legacy_id'),
 		siteId: integer('site_id')
 			.notNull()
 			.references(() => sites.id),
@@ -170,6 +177,7 @@ export const stations = pgTable(
 			.on(table.siteId, table.code)
 			.where(sql`valid_to = 'infinity'`),
 		index('stations_site_code_valid_to_idx').on(table.siteId, table.code, table.validTo),
+		index('stations_legacy_id_idx').on(table.legacyId),
 		check('stations_valid_range_chk', sql`${table.validFrom} < ${table.validTo}`)
 	]
 );

@@ -8,7 +8,7 @@ SvelteKit app for managing wetlands data collection. Uses PostgreSQL via Drizzle
 docker compose up --build
 ```
 
-This builds both images, starts PostgreSQL, runs the seed job (schema push + data load), then starts the web app at http://localhost:3000.
+This builds both images, starts PostgreSQL, runs the seed job (schema push, lookup tables, then every Access site not loaded yet), then starts the web app at http://localhost:3000.
 
 PostgreSQL is exposed on the host at `localhost:5432` so you can connect with any client:
 
@@ -27,6 +27,43 @@ To re-seed without rebuilding (seed is idempotent):
 ```bash
 docker compose run --rm seed
 ```
+
+## Loading data from the Access database
+
+Data comes from the legacy Access backend (`Wetlands_IDOT_BE.accdb`) as NDJSON files in `data/`.
+Loading is split in two:
+
+- `npm run db:seed` loads only the lookup tables (`LUT_*`, `LUTC_Initials`).
+- `npm run db:ingest` loads sites (Access Projects) with their visits, stations and station
+  visits, one site at a time. Each row keeps its Access ID in `legacy_id`; Postgres assigns the
+  primary keys, so ingested sites live alongside rows created in the app.
+
+Refresh the exports whenever the Access database changes (needs mdbtools' `mdb-json` on `PATH`):
+
+```bash
+python3 scripts/export_access.py
+```
+
+Then, from `web/` with `DATABASE_URL` set:
+
+```bash
+npm run db:ingest -- --isgs 91                 # add ISGS site 91 if not loaded yet
+npm run db:ingest -- --site 112 --replace      # delete Project 112 and load it again
+npm run db:ingest -- --isgs 91 --clear         # delete it only
+npm run db:ingest -- --all --dry-run           # report what would be loaded
+```
+
+- `--site` takes an Access `Projects.ID`; `--isgs` takes an `ISGS_Num` (some numbers cover more
+  than one project, and all of them are selected). Both repeat; `--all` selects every project.
+- `--append` (default) skips sites already ingested, so reruns are safe.
+- `--replace` / `--clear` delete the site and **everything attached to it in the app** (visits,
+  station visits, PTD data, samples, sonde data). They list the row counts and ask first;
+  `--yes` skips the question.
+
+Stations are versioned by their elevation reads (SO/MPE/MPO/WL/LSE). A station visit is created
+for every (visit, station) pair recorded in the elevation reads, `DL_Read`, `Imports` or
+`ST_Read`. Logger data (`GW_Logger`, `SW_Logger`, `BAR_Logger`) is not ingested; upload the raw
+files through the app instead.
 
 ## Object storage (RustFS)
 
@@ -105,7 +142,8 @@ npm run db:push      # Apply schema changes after editing schema.ts
 
 ```
 docker-compose.yml            # postgres + seed + web + rustfs services
-data/                         # NDJSON seed files
+data/                         # NDJSON exports of the Access database
+scripts/export_access.py      # Writes those exports (mdb-json)
 web/
   src/
     app.html                  # HTML shell
@@ -118,7 +156,8 @@ web/
       +page.server.ts         # Loads projects from DB
       +page.svelte            # Projects table UI
   scripts/
-    seed.ts                   # Loads data/ files into postgres
+    seed.ts                   # Loads lookup tables from data/
+    ingest.ts                 # Loads sites, visits, stations, station visits from data/
   drizzle.config.ts           # Points to DATABASE_URL
 ```
 

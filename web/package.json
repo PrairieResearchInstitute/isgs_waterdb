@@ -13,6 +13,7 @@
 		"db:push": "drizzle-kit push",
 		"db:studio": "drizzle-kit studio",
 		"db:seed": "npx tsx scripts/seed.ts",
+		"db:ingest": "npx tsx scripts/ingest.ts",
 		"prepare": "cd .. && husky web/.husky"
 	},
 	"lint-staged": {

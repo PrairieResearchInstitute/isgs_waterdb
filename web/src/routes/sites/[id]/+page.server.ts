@@ -229,14 +229,18 @@ export const actions: Actions = {
 		if (stationId) {
 			// Close the current version and insert a new one. now() is fixed for the whole
 			// transaction, so the old valid_to equals the new valid_from exactly. The code is
-			// the station's durable key and, with the elevation readings (not on the form), is
-			// carried over from the version being edited.
+			// the station's durable key and, with the elevation readings and legacy Access ID (not
+			// on the form), is carried over from the version being edited.
 			const superseded = await db.transaction(async (tx) => {
 				const closed = await tx
 					.update(stations)
 					.set({ validTo: sql`now()` })
 					.where(and(eq(stations.id, stationId), eq(stations.siteId, siteId), isCurrent()))
-					.returning({ code: stations.code, ...readingColumns });
+					.returning({
+						code: stations.code,
+						legacyId: stations.legacyId,
+						...readingColumns
+					});
 				if (closed.length === 0) return false;
 				await tx
 					.insert(stations)
