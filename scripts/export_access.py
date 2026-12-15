@@ -1,4 +1,4 @@
-"""Export the Access tables that `web/scripts/ingest.ts` reads as NDJSON files in data/.
+"""Export the Access tables that `web/scripts/ingest.ts` reads as NDJSON files in data/db_IDOT/.
 
 Writes one <Table>.json per table (one JSON object per line, as `mdb-json` prints it) plus
 Elevation_Reads.json, the SO/MPE/MPO/WL/LSE read tables joined on (VisitID, StationID) by
@@ -8,7 +8,7 @@ Requires mdbtools (`mdb-json`) on PATH. Uses only the standard library.
 
 Usage:
     python scripts/export_access.py \
-        [--db Wetlands_IDOT_BE.accdb] [--out-dir data] [--tables Visits Stations ...]
+        [--db Wetlands_IDOT_BE.accdb] [--out-dir data/db_IDOT] [--tables Visits Stations ...]
 """
 
 import argparse
@@ -61,7 +61,7 @@ def export_table(db: Path, table: str, columns: tuple[str, ...] | None, out: Pat
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--db", type=Path, default=REPO_ROOT / "Wetlands_IDOT_BE.accdb")
-    parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "data")
+    parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "data" / "db_IDOT")
     parser.add_argument(
         "--tables",
         nargs="+",

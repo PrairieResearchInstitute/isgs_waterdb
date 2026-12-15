@@ -9,7 +9,7 @@ Requires mdbtools (`mdb-json`) on PATH. Uses only the standard library.
 
 Usage:
     python scripts/export_elevation_reads.py \
-        [--db Wetlands_IDOT_BE.accdb] [--out data/Elevation_Reads.json]
+        [--db Wetlands_IDOT_BE.accdb] [--out data/db_IDOT/Elevation_Reads.json]
 """
 
 import argparse
@@ -75,7 +75,7 @@ def build_rows(db: Path) -> list[dict]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--db", type=Path, default=REPO_ROOT / "Wetlands_IDOT_BE.accdb")
-    parser.add_argument("--out", type=Path, default=REPO_ROOT / "data" / "Elevation_Reads.json")
+    parser.add_argument("--out", type=Path, default=REPO_ROOT / "data" / "db_IDOT" / "Elevation_Reads.json")
     args = parser.parse_args()
 
     rows = build_rows(args.db)

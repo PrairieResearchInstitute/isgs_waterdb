@@ -8,7 +8,7 @@ SvelteKit app for managing wetlands data collection. Uses PostgreSQL via Drizzle
 docker compose up --build
 ```
 
-This builds both images, starts PostgreSQL, runs the seed job (schema push, lookup tables and programs, then every Access site not loaded yet: IDOT's from `data/`, and IDNR's from `data/db_IDNR/` if that folder exists), then starts the web app at http://localhost:3000.
+This builds both images, starts PostgreSQL, runs the seed job (schema push, lookup tables and programs, then every Access site not loaded yet: IDOT's from `data/db_IDOT/`, and IDNR's from `data/db_IDNR/` if that folder exists), then starts the web app at http://localhost:3000.
 
 PostgreSQL is exposed on the host at `localhost:5432` so you can connect with any client:
 
@@ -34,13 +34,14 @@ Each program (IDOT, IDNR, ...) has its own legacy Access database, exported as N
 
 | Program | Access database | Exports in |
 |---|---|---|
-| IDOT | `Wetlands_IDOT_BE.accdb` | `data/` |
+| IDOT | `Wetlands_IDOT_BE.accdb` | `data/db_IDOT/` |
 | IDNR | `data/db_IDNR/BackEnd/Wetlands_IDNR_BE.accdb` | `data/db_IDNR/` |
 
 Loading is split in two:
 
-- `npm run db:seed` loads the lookup tables (`LUT_*`, `LUTC_Initials`) from `data/`, plus the
-  programs. The lookup tables are shared by every program.
+- `npm run db:seed` loads the lookup tables (`LUT_*`, `LUTC_Initials`) from `data/` itself, plus
+  the programs. The lookup tables are shared by every program, so they stay at the top level;
+  each program's exports go in its own `data/db_<program>/` folder.
 - `npm run db:ingest` loads sites (Access Projects) with their visits, stations and station
   visits from one program's exports, one site at a time. Each row keeps its Access ID in
   `legacy_id` and the program in `legacy_program_id`; Postgres assigns the primary keys, so
@@ -50,12 +51,12 @@ Refresh a program's exports whenever its Access database changes (needs mdbtools
 `PATH`). From the repository root:
 
 ```bash
-python3 scripts/export_access.py                                                      # IDOT
+python3 scripts/export_access.py                                                      # IDOT, into data/db_IDOT
 python3 scripts/export_access.py --db data/db_IDNR/BackEnd/Wetlands_IDNR_BE.accdb --out-dir data/db_IDNR   # IDNR
 ```
 
 Then, from `web/` with `DATABASE_URL` set. `--program` is required and names the program the
-exports came from; `--data-dir` defaults to `../data` (IDOT's exports):
+exports came from; `--data-dir` defaults to `../data/db_IDOT` (IDOT's exports):
 
 ```bash
 npm run db:ingest -- --program IDOT --isgs 91                    # add ISGS site 91 if not loaded yet

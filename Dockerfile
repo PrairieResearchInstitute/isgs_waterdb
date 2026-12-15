@@ -25,9 +25,10 @@ COPY web/ ./
 # gitignored). Mount it at runtime: docker-compose does so via the seed service;
 # standalone, pass -v "$PWD/data:/data:ro".
 # Create a second database for execlusive use by dagster. db:seed loads the lookup
-# tables and programs; db:ingest --all appends any Access site not loaded yet, so reruns
-# are safe. IDOT's exports are in /data; IDNR's, when present, in /data/db_IDNR.
-CMD ["sh", "-c", "(psql \"$DATABASE_URL\" -c 'CREATE DATABASE dagster' 2>&1 || true) && npm run db:push && npm run db:seed && npm run db:ingest -- --program IDOT --all && if [ -d /data/db_IDNR ]; then npm run db:ingest -- --program IDNR --data-dir /data/db_IDNR --all; fi"]
+# tables (shared by every program, in /data) and programs; db:ingest --all appends any
+# Access site not loaded yet, so reruns are safe. Each program's exports are in
+# /data/db_<program>: IDOT's are required, IDNR's are loaded when present.
+CMD ["sh", "-c", "(psql \"$DATABASE_URL\" -c 'CREATE DATABASE dagster' 2>&1 || true) && npm run db:push && npm run db:seed && npm run db:ingest -- --program IDOT --data-dir /data/db_IDOT --all && if [ -d /data/db_IDNR ]; then npm run db:ingest -- --program IDNR --data-dir /data/db_IDNR --all; fi"]
 
 
 FROM node:22-alpine AS runtime

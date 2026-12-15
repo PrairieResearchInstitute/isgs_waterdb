@@ -9,7 +9,7 @@
 //
 //   npm run db:ingest -- --program IDOT (--site 112 | --isgs 91 | --name "Max Creek" ... | --all)
 //                        [--append (default) | --replace | --clear]
-//                        [--data-dir ../data] [--yes] [--dry-run]
+//                        [--data-dir ../data/db_IDOT] [--yes] [--dry-run]
 import { existsSync } from 'fs';
 import { resolve } from 'path';
 import { parseArgs } from 'util';
@@ -55,7 +55,7 @@ Modes (pick one):
   --clear     Delete the selected sites only.
 
 Options:
-  --data-dir <dir>  Directory with the NDJSON exports (default: ../data)
+  --data-dir <dir>  Directory with the program's NDJSON exports (default: ../data/db_IDOT)
   --yes             Do not ask before deleting
   --dry-run         Report what would happen; change nothing
   --help            Show this message
@@ -78,7 +78,10 @@ function parseCli() {
 			append: { type: 'boolean', default: false },
 			replace: { type: 'boolean', default: false },
 			clear: { type: 'boolean', default: false },
-			'data-dir': { type: 'string', default: resolve(import.meta.dirname, '../../data') },
+			'data-dir': {
+				type: 'string',
+				default: resolve(import.meta.dirname, '../../data/db_IDOT')
+			},
 			yes: { type: 'boolean', default: false },
 			'dry-run': { type: 'boolean', default: false },
 			help: { type: 'boolean', default: false }

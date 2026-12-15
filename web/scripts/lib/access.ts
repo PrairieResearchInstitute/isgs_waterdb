@@ -103,7 +103,7 @@ export type RawDlRead = {
 
 export type RawImport = { ID: number; VisitID?: number | null; StationID?: number | null };
 
-// One row of data/Elevation_Reads.json (see scripts/export_elevation_reads.py): the SO, MPE,
+// One row of data/db_<program>/Elevation_Reads.json (see scripts/export_elevation_reads.py): the SO, MPE,
 // MPO, WL and LSE read tables joined on (VisitID, StationID).
 type ReadPrefix = 'SO' | 'MPE' | 'MPO' | 'WL' | 'LSE';
 export type RawElevationRead = {
