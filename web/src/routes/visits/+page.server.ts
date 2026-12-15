@@ -1,11 +1,13 @@
 import { db } from '$lib/server/db';
 import { visits, sites, lutcInitials } from '$lib/server/schema';
 import { createVisitWithStations } from '$lib/server/visitHelpers';
+import { selectedProgramId, siteInProgram } from '$lib/server/programs';
 import { eq, desc, asc } from 'drizzle-orm';
 import { fail, redirect } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
 
-export const load: PageServerLoad = async () => {
+export const load: PageServerLoad = async ({ cookies }) => {
+	const inProgram = siteInProgram(selectedProgramId(cookies));
 	const [allVisits, allSites, scientists] = await Promise.all([
 		db
 			.select({
@@ -21,10 +23,12 @@ export const load: PageServerLoad = async () => {
 			.from(visits)
 			.leftJoin(sites, eq(visits.siteId, sites.id))
 			.leftJoin(lutcInitials, eq(visits.by, lutcInitials.initials))
+			.where(inProgram)
 			.orderBy(desc(visits.dt)),
 		db
 			.select({ id: sites.id, isgsName: sites.isgsName, isgsNum: sites.isgsNum })
 			.from(sites)
+			.where(inProgram)
 			.orderBy(asc(sites.isgsName)),
 		db.select().from(lutcInitials).orderBy(asc(lutcInitials.lastName), asc(lutcInitials.firstName))
 	]);

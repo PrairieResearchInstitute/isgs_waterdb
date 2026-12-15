@@ -19,6 +19,16 @@
 		>
 			People
 		</a>
+		<a
+			href="/maintenance/programs"
+			class="text-sm font-sans font-semibold pb-1 transition-colors {pathname.startsWith(
+				'/maintenance/programs'
+			)
+				? 'text-il-blue border-b-2 border-il-orange'
+				: 'text-il-storm hover:text-il-blue border-b-2 border-transparent'}"
+		>
+			Programs
+		</a>
 	</nav>
 	{@render children()}
 </div>

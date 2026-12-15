@@ -8,7 +8,7 @@ SvelteKit app for managing wetlands data collection. Uses PostgreSQL via Drizzle
 docker compose up --build
 ```
 
-This builds both images, starts PostgreSQL, runs the seed job (schema push, lookup tables, then every Access site not loaded yet), then starts the web app at http://localhost:3000.
+This builds both images, starts PostgreSQL, runs the seed job (schema push, lookup tables and programs, then every Access site not loaded yet: IDOT's from `data/`, and IDNR's from `data/db_IDNR/` if that folder exists), then starts the web app at http://localhost:3000.
 
 PostgreSQL is exposed on the host at `localhost:5432` so you can connect with any client:
 
@@ -30,35 +30,58 @@ docker compose run --rm seed
 
 ## Loading data from the Access database
 
-Data comes from the legacy Access backend (`Wetlands_IDOT_BE.accdb`) as NDJSON files in `data/`.
+Each program (IDOT, IDNR, ...) has its own legacy Access database, exported as NDJSON files:
+
+| Program | Access database | Exports in |
+|---|---|---|
+| IDOT | `Wetlands_IDOT_BE.accdb` | `data/` |
+| IDNR | `data/db_IDNR/BackEnd/Wetlands_IDNR_BE.accdb` | `data/db_IDNR/` |
+
 Loading is split in two:
 
-- `npm run db:seed` loads only the lookup tables (`LUT_*`, `LUTC_Initials`).
+- `npm run db:seed` loads the lookup tables (`LUT_*`, `LUTC_Initials`) from `data/`, plus the
+  programs. The lookup tables are shared by every program.
 - `npm run db:ingest` loads sites (Access Projects) with their visits, stations and station
-  visits, one site at a time. Each row keeps its Access ID in `legacy_id`; Postgres assigns the
-  primary keys, so ingested sites live alongside rows created in the app.
+  visits from one program's exports, one site at a time. Each row keeps its Access ID in
+  `legacy_id` and the program in `legacy_program_id`; Postgres assigns the primary keys, so
+  ingested sites live alongside rows created in the app.
 
-Refresh the exports whenever the Access database changes (needs mdbtools' `mdb-json` on `PATH`):
-
-```bash
-python3 scripts/export_access.py
-```
-
-Then, from `web/` with `DATABASE_URL` set:
+Refresh a program's exports whenever its Access database changes (needs mdbtools' `mdb-json` on
+`PATH`). From the repository root:
 
 ```bash
-npm run db:ingest -- --isgs 91                 # add ISGS site 91 if not loaded yet
-npm run db:ingest -- --site 112 --replace      # delete Project 112 and load it again
-npm run db:ingest -- --isgs 91 --clear         # delete it only
-npm run db:ingest -- --all --dry-run           # report what would be loaded
+python3 scripts/export_access.py                                                      # IDOT
+python3 scripts/export_access.py --db data/db_IDNR/BackEnd/Wetlands_IDNR_BE.accdb --out-dir data/db_IDNR   # IDNR
 ```
 
-- `--site` takes an Access `Projects.ID`; `--isgs` takes an `ISGS_Num` (some numbers cover more
-  than one project, and all of them are selected). Both repeat; `--all` selects every project.
+Then, from `web/` with `DATABASE_URL` set. `--program` is required and names the program the
+exports came from; `--data-dir` defaults to `../data` (IDOT's exports):
+
+```bash
+npm run db:ingest -- --program IDOT --isgs 91                    # add ISGS site 91 if not loaded yet
+npm run db:ingest -- --program IDOT --site 112 --replace         # delete Project 112 and load it again
+npm run db:ingest -- --program IDOT --isgs 91 --clear            # delete it only
+npm run db:ingest -- --program IDOT --all --dry-run              # report what would be loaded
+
+npm run db:ingest -- --program IDNR --data-dir ../data/db_IDNR --all                   # every IDNR site
+npm run db:ingest -- --program IDNR --data-dir ../data/db_IDNR --name "Iroquois County" --replace
+```
+
+- `--program` takes a program's short name (see Maintenance → Programs), ignoring case. Loaded
+  sites are added to that program, and only that program's sites are skipped, replaced or
+  cleared. Each Access database numbers its projects from 1, so IDNR project 1 and IDOT project
+  1 are different sites; always pair `--program` with the matching `--data-dir`.
+- `--site` takes an Access `Projects.ID`, `--isgs` an `ISGS_Num`, and `--name` an `ISGS_Name`
+  (ignoring case and extra spaces). `--isgs` and `--name` select every project that matches;
+  some ISGS numbers and names cover more than one project. All three repeat and combine; `--all`
+  selects every project.
 - `--append` (default) skips sites already ingested, so reruns are safe.
 - `--replace` / `--clear` delete the site and **everything attached to it in the app** (visits,
   station visits, PTD data, samples, sonde data). They list the row counts and ask first;
   `--yes` skips the question.
+- Run `npm run db:seed` first: ingest reads the programs and station types from the database.
+  The exports folder only needs `Projects`, `Visits`, `Stations`, `Elevation_Reads`, `SO_Read`,
+  `ST_Read`, `DL_Read` and `Imports`.
 
 Stations are versioned by their elevation reads (SO/MPE/MPO/WL/LSE). A station visit is created
 for every (visit, station) pair recorded in the elevation reads, `DL_Read`, `Imports` or

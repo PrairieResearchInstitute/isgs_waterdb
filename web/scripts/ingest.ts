@@ -1,11 +1,13 @@
-// Loads sites from the Access exports in data/ (see scripts/export_access.py): the site, its
+// Loads sites from one program's Access exports (see scripts/export_access.py): the site, its
 // visits, its stations (versioned by their elevation reads) and its station visits. Lookup
-// tables must already be seeded (scripts/seed.ts).
+// tables and programs must already be seeded (scripts/seed.ts).
 //
-// Rows keep their Access ID in legacy_id; Postgres assigns the primary keys, so sites can be
-// ingested one at a time, in any order, alongside rows created in the app.
+// Rows keep their Access ID in legacy_id and the program in legacy_program_id; Postgres assigns
+// the primary keys, so sites can be ingested one at a time, in any order, alongside rows created
+// in the app. Each Access database numbers its rows from 1, so a site is matched by
+// (program, Access ID), and only the given program's sites are ever skipped, replaced or cleared.
 //
-//   npm run db:ingest -- --site 112 [--isgs 91 ...] | --all
+//   npm run db:ingest -- --program IDOT (--site 112 | --isgs 91 | --name "Max Creek" ... | --all)
 //                        [--append (default) | --replace | --clear]
 //                        [--data-dir ../data] [--yes] [--dry-run]
 import { existsSync } from 'fs';
@@ -14,7 +16,7 @@ import { parseArgs } from 'util';
 import { createInterface } from 'readline/promises';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
-import { inArray, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import * as schema from '../src/lib/server/schema.js';
 import {
 	applyRead,
@@ -29,17 +31,22 @@ import {
 	type RawLevelRead,
 	type RawProject,
 	type RawStation,
-	type RawStationType,
 	type RawVisit,
 	type Readings
 } from './lib/access.js';
 
-const USAGE = `Usage: npm run db:ingest -- (--site <ProjectID> | --isgs <ISGS_Num> ... | --all) [options]
+const USAGE = `Usage: npm run db:ingest -- --program <name> (--site <id> | --isgs <num> | --name <name> ... | --all) [options]
+
+Program (required):
+  --program <name>  Short name of the program whose Access database the exports came from,
+                    e.g. IDOT or IDNR (see Maintenance > Programs). Loaded sites are added to it.
 
 Site selection (repeatable, combinable):
-  --site <id>   Access Projects.ID
-  --isgs <num>  Projects.ISGS_Num; selects every project with that number
-  --all         Every project in Projects.json
+  --site <id>    Access Projects.ID
+  --isgs <num>   Projects.ISGS_Num; selects every project with that number
+  --name <name>  Projects.ISGS_Name, ignoring case and extra spaces; selects every project
+                 with that name
+  --all          Every project in Projects.json
 
 Modes (pick one):
   --append    Load selected sites that are not in the database yet (default).
@@ -63,8 +70,10 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 function parseCli() {
 	const { values } = parseArgs({
 		options: {
+			program: { type: 'string' },
 			site: { type: 'string', multiple: true, default: [] },
 			isgs: { type: 'string', multiple: true, default: [] },
+			name: { type: 'string', multiple: true, default: [] },
 			all: { type: 'boolean', default: false },
 			append: { type: 'boolean', default: false },
 			replace: { type: 'boolean', default: false },
@@ -81,16 +90,20 @@ function parseCli() {
 	}
 	const modes = (['append', 'replace', 'clear'] as const).filter((m) => values[m]);
 	if (modes.length > 1) usageError('Pick only one of --append, --replace, --clear');
-	const selected = values.site.length + values.isgs.length > 0;
-	if (values.all === selected) usageError('Pass --site/--isgs or --all');
+	const program = values.program?.trim();
+	if (!program) usageError('Pass --program with the program the exports came from');
+	const selected = values.site.length + values.isgs.length + values.name.length > 0;
+	if (values.all === selected) usageError('Pass --site/--isgs/--name or --all');
 	const siteIds = values.site.map((v) => {
 		const id = Number(v);
 		if (!Number.isInteger(id)) usageError(`--site takes an Access Project ID, not "${v}"`);
 		return id;
 	});
 	return {
+		program,
 		siteIds,
 		isgsNums: values.isgs.map((v) => v.trim()),
+		names: values.name,
 		all: values.all,
 		mode: (modes[0] ?? 'append') as Mode,
 		dataDir: resolve(values['data-dir']),
@@ -120,7 +133,6 @@ function loadAccessData(dataDir: string) {
 		projects: read<RawProject>('Projects'),
 		visits: read<RawVisit>('Visits'),
 		stations: read<RawStation>('Stations'),
-		stationTypes: read<RawStationType>('LUT_Station_Type'),
 		elevationReads: read<RawElevationRead>('Elevation_Reads'),
 		soReads: read<RawLevelRead>('SO_Read'),
 		stReads: read<RawLevelRead>('ST_Read'),
@@ -131,10 +143,15 @@ function loadAccessData(dataDir: string) {
 
 class UserError extends Error {}
 
+/** Name for matching: case and runs of whitespace (including trailing spaces) don't count. */
+const normalizeName = (name: string | null | undefined) =>
+	(name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
 function selectProjects(
 	data: AccessData,
 	siteIds: number[],
 	isgsNums: string[],
+	names: string[],
 	all: boolean
 ): RawProject[] {
 	if (all) return [...data.projects].sort((a, b) => a.ID - b.ID);
@@ -148,6 +165,12 @@ function selectProjects(
 		const matches = data.projects.filter((p) => p.ISGS_Num?.trim() === num);
 		if (matches.length === 0)
 			throw new UserError(`No project with ISGS_Num "${num}" in Projects.json`);
+		for (const p of matches) selected.set(p.ID, p);
+	}
+	for (const name of names) {
+		const matches = data.projects.filter((p) => normalizeName(p.ISGS_Name) === normalizeName(name));
+		if (matches.length === 0)
+			throw new UserError(`No project with ISGS_Name "${name}" in Projects.json`);
 		for (const p of matches) selected.set(p.ID, p);
 	}
 	return [...selected.values()].sort((a, b) => a.ID - b.ID);
@@ -189,7 +212,15 @@ function indexByPair<T extends { VisitID: number; StationID: number | null | und
 	return map;
 }
 
-function planSite(data: AccessData, project: RawProject, seededAt: string): SitePlan {
+/** Short type (GW, SW, ...) of each station type, from the seeded lut_station_type. */
+type ShortTypes = Map<number, string | null>;
+
+function planSite(
+	data: AccessData,
+	project: RawProject,
+	seededAt: string,
+	shortTypeByTypeId: ShortTypes
+): SitePlan {
 	const visitRows = data.visits.filter((v) => v.ProjectID === project.ID);
 	const stationRows = data.stations
 		.filter((s) => s.ProjectID === project.ID)
@@ -345,8 +376,6 @@ function planSite(data: AccessData, project: RawProject, seededAt: string): Site
 	addPairs('ST_Read', data.stReads);
 
 	// Groundwater (GW) stations record level in meters; all others in feet.
-	const shortTypeByTypeId = new Map(data.stationTypes.map((r) => [r.ID, r.ShortType ?? null]));
-
 	const stationVisits: StationVisitPlan[] = [];
 	const skippedPairs: string[] = [];
 	for (const [key, sources] of pairSources) {
@@ -416,8 +445,13 @@ function describePlan(plan: SitePlan): string {
 
 // ---- Writing ----
 
-async function insertSite(tx: Tx, plan: SitePlan): Promise<number> {
-	const [site] = await tx.insert(schema.sites).values(plan.site).returning({ id: schema.sites.id });
+async function insertSite(tx: Tx, plan: SitePlan, programId: number): Promise<number> {
+	const legacyProgramId = programId;
+	const [site] = await tx
+		.insert(schema.sites)
+		.values({ ...plan.site, legacyProgramId })
+		.returning({ id: schema.sites.id });
+	await tx.insert(schema.sitePrograms).values({ siteId: site.id, programId });
 
 	if (plan.initials.length > 0) {
 		await tx
@@ -430,7 +464,7 @@ async function insertSite(tx: Tx, plan: SitePlan): Promise<number> {
 	for (const chunk of chunkArray(plan.visits, 500)) {
 		const rows = await tx
 			.insert(schema.visits)
-			.values(chunk.map((v) => ({ ...v, siteId: site.id })))
+			.values(chunk.map((v) => ({ ...v, siteId: site.id, legacyProgramId })))
 			.returning({ id: schema.visits.id, legacyId: schema.visits.legacyId });
 		for (const r of rows) visitIdByLegacy.set(r.legacyId!, r.id);
 	}
@@ -443,7 +477,7 @@ async function insertSite(tx: Tx, plan: SitePlan): Promise<number> {
 		for (const v of versions) {
 			const [row] = await tx
 				.insert(schema.stations)
-				.values({ ...v, siteId: site.id })
+				.values({ ...v, siteId: site.id, legacyProgramId })
 				.returning({ id: schema.stations.id });
 			ids.push(row.id);
 		}
@@ -479,6 +513,7 @@ function siteDependents(siteId: number): [string, SQL][] {
 		['station_visits', sql`id IN (${stationVisitIds})`],
 		['stations', sql`site_id = ${siteId}`],
 		['visits', sql`site_id = ${siteId}`],
+		['site_programs', sql`site_id = ${siteId}`],
 		['sites', sql`id = ${siteId}`]
 	];
 }
@@ -519,19 +554,47 @@ async function main() {
 	if (!connectionString) throw new Error('DATABASE_URL is not set');
 
 	const data = loadAccessData(options.dataDir);
-	const projects = selectProjects(data, options.siteIds, options.isgsNums, options.all);
+	const projects = selectProjects(
+		data,
+		options.siteIds,
+		options.isgsNums,
+		options.names,
+		options.all
+	);
 	const seededAt = new Date().toISOString();
 
 	const client = postgres(connectionString, { onnotice: () => {} });
 	const db = drizzle(client, { schema });
 	try {
+		const allPrograms = await db.select().from(schema.programs);
+		const program = allPrograms.find(
+			(p) => p.shortName.toLowerCase() === options.program.toLowerCase()
+		);
+		if (!program) {
+			const known = allPrograms.map((p) => p.shortName).join(', ') || 'none; run npm run db:seed';
+			throw new UserError(`No program "${options.program}" (known: ${known})`);
+		}
+		console.log(`Program ${program.shortName}, exports in ${options.dataDir}`);
+
+		const shortTypeByTypeId: ShortTypes = new Map(
+			(await db.select().from(schema.lutStationType)).map((t) => [t.id, t.shortType])
+		);
+		if (shortTypeByTypeId.size === 0) {
+			throw new UserError('lut_station_type is empty; run npm run db:seed first');
+		}
+
+		// Only this program's sites: the same Access ID belongs to a different site in another
+		// program's database.
 		const existing = await db
 			.select({ id: schema.sites.id, legacyId: schema.sites.legacyId })
 			.from(schema.sites)
 			.where(
-				inArray(
-					schema.sites.legacyId,
-					projects.map((p) => p.ID)
+				and(
+					eq(schema.sites.legacyProgramId, program.id),
+					inArray(
+						schema.sites.legacyId,
+						projects.map((p) => p.ID)
+					)
 				)
 			);
 		const siteIdByLegacy = new Map(existing.map((s) => [s.legacyId!, s.id]));
@@ -578,10 +641,10 @@ async function main() {
 				continue;
 			}
 			console.log(`Loading ${label}`);
-			const plan = planSite(data, project, seededAt);
+			const plan = planSite(data, project, seededAt, shortTypeByTypeId);
 			for (const s of plan.skippedPairs) console.warn(`  Skipped station visit: ${s}`);
 			if (!options.dryRun) {
-				const siteId = await db.transaction((tx) => insertSite(tx, plan));
+				const siteId = await db.transaction((tx) => insertSite(tx, plan, program.id));
 				console.log(`  Site id ${siteId}: ${describePlan(plan)}`);
 			} else {
 				console.log(`  Would load ${describePlan(plan)}`);

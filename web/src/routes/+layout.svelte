@@ -2,8 +2,21 @@
 	import '../app.css';
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/stores';
+	import { invalidateAll } from '$app/navigation';
+	import type { LayoutData } from './$types';
+	import { programLogoUrl } from '$lib/programLogos';
 
-	let { children }: { children: Snippet } = $props();
+	let { data, children }: { data: LayoutData; children: Snippet } = $props();
+
+	// The choice is kept in a cookie so server loads can filter by it.
+	async function selectProgram(event: Event & { currentTarget: HTMLSelectElement }) {
+		const value = event.currentTarget.value || 'all';
+		document.cookie = `program=${value}; path=/; max-age=31536000; samesite=lax`;
+		await invalidateAll();
+	}
+
+	const selectedProgram = $derived(data.programs.find((p) => p.id === data.selectedProgramId));
+	const selectedLogo = $derived(selectedProgram && programLogoUrl(selectedProgram.shortName));
 
 	let pathname = $derived($page.url.pathname);
 
@@ -53,14 +66,39 @@
 			</a>
 		</div>
 
-		<!-- Site name -->
-		<div class="px-8 pb-2">
+		<!-- Site name and program selector -->
+		<div class="px-8 pb-2 flex flex-wrap items-center justify-between gap-3">
 			<a
 				href="/"
 				class="font-heading font-bold text-2xl text-il-blue no-underline hover:underline hover:text-il-altgeld"
 			>
 				IDOT Wetlands Data
 			</a>
+			<div class="flex items-center gap-3">
+				{#if selectedProgram && selectedLogo}
+					<img
+						src={selectedLogo}
+						alt="{selectedProgram.shortName} logo"
+						title={selectedProgram.longName}
+						class="h-8 w-auto"
+					/>
+				{/if}
+				<label class="flex items-center gap-2">
+					<span class="text-xs font-semibold font-sans text-il-storm uppercase tracking-wide">
+						Program
+					</span>
+					<select
+						value={data.selectedProgramId ?? ''}
+						onchange={selectProgram}
+						class="border border-il-cloud rounded px-3 py-1.5 text-sm font-sans text-il-storm-30 bg-white focus:outline-none focus:ring-2 focus:ring-il-blue"
+					>
+						<option value="">All programs</option>
+						{#each data.programs as p (p.id)}
+							<option value={p.id}>{p.shortName} — {p.longName}</option>
+						{/each}
+					</select>
+				</label>
+			</div>
 		</div>
 
 		<!-- Navigation -->

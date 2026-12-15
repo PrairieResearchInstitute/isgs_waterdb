@@ -8,6 +8,7 @@
 	import TextField from '$lib/components/TextField.svelte';
 	import SelectField from '$lib/components/SelectField.svelte';
 	import TableHeader from '$lib/components/TableHeader.svelte';
+	import ProgramCheckboxes from '$lib/components/ProgramCheckboxes.svelte';
 
 	let { data }: { data: PageData } = $props();
 
@@ -211,6 +212,12 @@
 		</SelectField>
 
 		<TextField id="seqCode" name="seqCode" label="Seq Code" class="col-span-2" />
+
+		<ProgramCheckboxes
+			programs={data.programs}
+			checked={data.selectedProgramId === null ? [] : [data.selectedProgramId]}
+			class="col-span-2"
+		/>
 
 		<!-- Form actions -->
 		<div class="col-span-2 flex items-center justify-end gap-3 pt-2 border-t border-il-cloud mt-1">

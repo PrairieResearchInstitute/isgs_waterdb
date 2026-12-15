@@ -12,6 +12,7 @@ import {
 	boolean,
 	foreignKey,
 	index,
+	primaryKey,
 	uniqueIndex,
 	check
 } from 'drizzle-orm/pg-core';
@@ -27,20 +28,56 @@ export const lutCountyNames = pgTable('lut_county_names', {
 	cntyname: text('cntyname')
 });
 
-export const sites = pgTable('sites', {
+// Rows ingested from a program's Access database keep its Access ID in legacy_id and the
+// program in legacy_program_id. Each Access database numbers its rows from 1, so an Access
+// ID is only unique within its program. Both are null for rows created in the app.
+export const sites = pgTable(
+	'sites',
+	{
+		id: serial('id').primaryKey(),
+		// Projects.ID in the Access database this site was ingested from.
+		legacyId: integer('legacy_id'),
+		legacyProgramId: integer('legacy_program_id').references(() => programs.id),
+		isgsNum: text('isgs_num'),
+		idotName: text('idot_name'),
+		isgsName: text('isgs_name').notNull(),
+		beginDt: text('begin_dt'),
+		endDt: text('end_dt'),
+		faNum: text('fa_num'),
+		county: integer('county').references(() => lutCountyNames.cntycode),
+		typeId: integer('type_id').references(() => lutSiteType.id),
+		seqCode: text('seq_code')
+	},
+	(table) => [uniqueIndex('sites_legacy_uq').on(table.legacyProgramId, table.legacyId)]
+);
+
+// Organizational level above sites (e.g. IDOT, IDNR, Tollway).
+export const programs = pgTable('programs', {
 	id: serial('id').primaryKey(),
-	// Projects.ID in the Access database this site was ingested from (null if created in the app).
-	legacyId: integer('legacy_id').unique('sites_legacy_id_uq'),
-	isgsNum: text('isgs_num'),
-	idotName: text('idot_name'),
-	isgsName: text('isgs_name').notNull(),
-	beginDt: text('begin_dt'),
-	endDt: text('end_dt'),
-	faNum: text('fa_num'),
-	county: integer('county').references(() => lutCountyNames.cntycode),
-	typeId: integer('type_id').references(() => lutSiteType.id),
-	seqCode: text('seq_code')
+	shortName: text('short_name').notNull().unique('programs_short_name_uq'),
+	longName: text('long_name').notNull()
 });
+
+// A site belongs to one or more programs.
+export const sitePrograms = pgTable(
+	'site_programs',
+	{
+		siteId: integer('site_id')
+			.notNull()
+			.references(() => sites.id, { onDelete: 'cascade' }),
+		programId: integer('program_id')
+			.notNull()
+			.references(() => programs.id)
+	},
+	(table) => [
+		primaryKey({ name: 'site_programs_pk', columns: [table.siteId, table.programId] }),
+		index('site_programs_program_id_idx').on(table.programId)
+	]
+);
+
+export type Program = typeof programs.$inferSelect;
+export type NewProgram = typeof programs.$inferInsert;
+export type SiteProgram = typeof sitePrograms.$inferSelect;
 
 export const lutcInitials = pgTable('lutc_initials', {
 	initials: text('initials').primaryKey(),
@@ -48,21 +85,26 @@ export const lutcInitials = pgTable('lutc_initials', {
 	lastName: text('last_name')
 });
 
-export const visits = pgTable('visits', {
-	id: serial('id').primaryKey(),
-	// Visits.ID in the Access database (null if created in the app).
-	legacyId: integer('legacy_id').unique('visits_legacy_id_uq'),
-	siteId: integer('site_id')
-		.notNull()
-		.references(() => sites.id),
-	dt: text('dt'),
-	by: text('by')
-		.notNull()
-		.references(() => lutcInitials.initials),
-	note: text('note'),
-	reviewedBy: text('reviewed_by').references(() => lutcInitials.initials),
-	reviewedDate: text('reviewed_date')
-});
+export const visits = pgTable(
+	'visits',
+	{
+		id: serial('id').primaryKey(),
+		// Visits.ID in the Access database (see sites for legacy_id / legacy_program_id).
+		legacyId: integer('legacy_id'),
+		legacyProgramId: integer('legacy_program_id').references(() => programs.id),
+		siteId: integer('site_id')
+			.notNull()
+			.references(() => sites.id),
+		dt: text('dt'),
+		by: text('by')
+			.notNull()
+			.references(() => lutcInitials.initials),
+		note: text('note'),
+		reviewedBy: text('reviewed_by').references(() => lutcInitials.initials),
+		reviewedDate: text('reviewed_date')
+	},
+	(table) => [uniqueIndex('visits_legacy_uq').on(table.legacyProgramId, table.legacyId)]
+);
 
 export const lutStationType = pgTable('lut_station_type', {
 	id: integer('id').primaryKey(),
@@ -114,9 +156,10 @@ export const stations = pgTable(
 	'stations',
 	{
 		id: serial('id').primaryKey(),
-		// Stations.ID in the Access database, shared by every version of the station (null if
-		// created in the app).
+		// Stations.ID in the Access database, shared by every version of the station (see sites
+		// for legacy_id / legacy_program_id).
 		legacyId: integer('legacy_id'),
+		legacyProgramId: integer('legacy_program_id').references(() => programs.id),
 		siteId: integer('site_id')
 			.notNull()
 			.references(() => sites.id),
@@ -177,7 +220,7 @@ export const stations = pgTable(
 			.on(table.siteId, table.code)
 			.where(sql`valid_to = 'infinity'`),
 		index('stations_site_code_valid_to_idx').on(table.siteId, table.code, table.validTo),
-		index('stations_legacy_id_idx').on(table.legacyId),
+		index('stations_legacy_idx').on(table.legacyProgramId, table.legacyId),
 		check('stations_valid_range_chk', sql`${table.validFrom} < ${table.validTo}`)
 	]
 );

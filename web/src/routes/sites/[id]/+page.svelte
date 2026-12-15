@@ -9,6 +9,7 @@
 	import SelectField from '$lib/components/SelectField.svelte';
 	import TextareaField from '$lib/components/TextareaField.svelte';
 	import TableHeader from '$lib/components/TableHeader.svelte';
+	import ProgramCheckboxes from '$lib/components/ProgramCheckboxes.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -16,6 +17,13 @@
 	let stationDialogOpen = $state(false);
 	let visitDialogOpen = $state(false);
 	let editingStation = $state<(typeof data.stations)[0] | null>(null);
+
+	const siteProgramNames = $derived(
+		data.programs
+			.filter((p) => data.siteProgramIds.includes(p.id))
+			.map((p) => p.shortName)
+			.join(', ')
+	);
 
 	function openAddStation() {
 		editingStation = null;
@@ -81,6 +89,10 @@
 		<div>
 			<dt class="text-xs font-semibold text-il-storm uppercase tracking-wide mb-1">End Date</dt>
 			<dd class="text-il-storm-30">{formatDate(data.site.endDt)}</dd>
+		</div>
+		<div class="col-span-2">
+			<dt class="text-xs font-semibold text-il-storm uppercase tracking-wide mb-1">Programs</dt>
+			<dd class="text-il-storm-30">{siteProgramNames || '—'}</dd>
 		</div>
 	</dl>
 </div>
@@ -251,6 +263,8 @@
 			class="col-span-2"
 			value={data.site.seqCode ?? ''}
 		/>
+
+		<ProgramCheckboxes programs={data.programs} checked={data.siteProgramIds} class="col-span-2" />
 
 		<!-- Form actions -->
 		<div class="col-span-2 flex items-center justify-end gap-3 pt-2 border-t border-il-cloud mt-1">

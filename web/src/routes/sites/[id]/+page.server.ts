@@ -11,8 +11,10 @@ import {
 	lutStationInstType,
 	lutStationUnits,
 	lutStationReadType,
-	lutBoringMethod
+	lutBoringMethod,
+	sitePrograms
 } from '$lib/server/schema';
+import { formProgramIds, setSitePrograms } from '$lib/server/programs';
 import { createVisitWithStations } from '$lib/server/visitHelpers';
 import { isCurrent, readingColumns } from '$lib/server/stations';
 import { and, desc, eq, sql } from 'drizzle-orm';
@@ -35,7 +37,8 @@ export const load: PageServerLoad = async ({ params }) => {
 		instTypes,
 		stationUnits,
 		stationReadTypes,
-		boringMethods
+		boringMethods,
+		memberships
 	] = await Promise.all([
 		db
 			.select({
@@ -118,7 +121,11 @@ export const load: PageServerLoad = async ({ params }) => {
 		db.select().from(lutStationInstType).orderBy(lutStationInstType.instType),
 		db.select().from(lutStationUnits).orderBy(lutStationUnits.unitsReading),
 		db.select().from(lutStationReadType).orderBy(lutStationReadType.loggerType),
-		db.select().from(lutBoringMethod).orderBy(lutBoringMethod.boringMethod)
+		db.select().from(lutBoringMethod).orderBy(lutBoringMethod.boringMethod),
+		db
+			.select({ programId: sitePrograms.programId })
+			.from(sitePrograms)
+			.where(eq(sitePrograms.siteId, id))
 	]);
 
 	if (rows.length === 0) error(404, 'Site not found');
@@ -135,7 +142,8 @@ export const load: PageServerLoad = async ({ params }) => {
 		instTypes,
 		stationUnits,
 		stationReadTypes,
-		boringMethods
+		boringMethods,
+		siteProgramIds: memberships.map((m) => m.programId)
 	};
 };
 
@@ -150,20 +158,23 @@ export const actions: Actions = {
 
 		const typeIdRaw = data.get('typeId') as string;
 		const countyRaw = data.get('county') as string;
-		await db
-			.update(sites)
-			.set({
-				isgsNum: (data.get('isgsNum') as string) || null,
-				idotName,
-				isgsName,
-				beginDt: (data.get('beginDt') as string) || null,
-				endDt: (data.get('endDt') as string) || null,
-				faNum: (data.get('faNum') as string) || null,
-				county: countyRaw ? parseInt(countyRaw) : null,
-				typeId: typeIdRaw ? parseInt(typeIdRaw) : null,
-				seqCode: (data.get('seqCode') as string) || null
-			})
-			.where(eq(sites.id, id));
+		await db.transaction(async (tx) => {
+			await tx
+				.update(sites)
+				.set({
+					isgsNum: (data.get('isgsNum') as string) || null,
+					idotName,
+					isgsName,
+					beginDt: (data.get('beginDt') as string) || null,
+					endDt: (data.get('endDt') as string) || null,
+					faNum: (data.get('faNum') as string) || null,
+					county: countyRaw ? parseInt(countyRaw) : null,
+					typeId: typeIdRaw ? parseInt(typeIdRaw) : null,
+					seqCode: (data.get('seqCode') as string) || null
+				})
+				.where(eq(sites.id, id));
+			await setSitePrograms(tx, id, formProgramIds(data));
+		});
 
 		redirect(303, `/sites/${id}`);
 	},

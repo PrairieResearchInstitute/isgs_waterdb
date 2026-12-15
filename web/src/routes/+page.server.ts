@@ -1,10 +1,16 @@
 import { db } from '$lib/server/db';
 import { sites, lutSiteType, lutCountyNames, visits } from '$lib/server/schema';
-import { count, eq, or, isNull, gte } from 'drizzle-orm';
+import {
+	formProgramIds,
+	selectedProgramId,
+	setSitePrograms,
+	siteInProgram
+} from '$lib/server/programs';
+import { and, count, eq, or, isNull, gte } from 'drizzle-orm';
 import { fail, redirect } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
 
-export const load: PageServerLoad = async () => {
+export const load: PageServerLoad = async ({ cookies }) => {
 	const [rows, siteTypes, counties] = await Promise.all([
 		db
 			.select({
@@ -26,7 +32,12 @@ export const load: PageServerLoad = async () => {
 			.leftJoin(lutSiteType, eq(sites.typeId, lutSiteType.id))
 			.leftJoin(lutCountyNames, eq(sites.county, lutCountyNames.cntycode))
 			.leftJoin(visits, eq(visits.siteId, sites.id))
-			.where(or(isNull(sites.endDt), gte(sites.endDt, new Date().toISOString().slice(0, 10))))
+			.where(
+				and(
+					or(isNull(sites.endDt), gte(sites.endDt, new Date().toISOString().slice(0, 10))),
+					siteInProgram(selectedProgramId(cookies))
+				)
+			)
 			.groupBy(sites.id, lutCountyNames.cntyname, lutSiteType.siteType)
 			.orderBy(sites.isgsNum),
 		db.select().from(lutSiteType).orderBy(lutSiteType.siteType),
@@ -46,16 +57,22 @@ export const actions: Actions = {
 
 		const typeIdRaw = data.get('typeId') as string;
 		const countyRaw = data.get('county') as string;
-		await db.insert(sites).values({
-			isgsNum: (data.get('isgsNum') as string) || null,
-			idotName,
-			isgsName,
-			beginDt: (data.get('beginDt') as string) || null,
-			endDt: (data.get('endDt') as string) || null,
-			faNum: (data.get('faNum') as string) || null,
-			county: countyRaw ? parseInt(countyRaw) : null,
-			typeId: typeIdRaw ? parseInt(typeIdRaw) : null,
-			seqCode: (data.get('seqCode') as string) || null
+		await db.transaction(async (tx) => {
+			const [site] = await tx
+				.insert(sites)
+				.values({
+					isgsNum: (data.get('isgsNum') as string) || null,
+					idotName,
+					isgsName,
+					beginDt: (data.get('beginDt') as string) || null,
+					endDt: (data.get('endDt') as string) || null,
+					faNum: (data.get('faNum') as string) || null,
+					county: countyRaw ? parseInt(countyRaw) : null,
+					typeId: typeIdRaw ? parseInt(typeIdRaw) : null,
+					seqCode: (data.get('seqCode') as string) || null
+				})
+				.returning({ id: sites.id });
+			await setSitePrograms(tx, site.id, formProgramIds(data));
 		});
 
 		redirect(303, '/');

@@ -3,6 +3,7 @@
 import { resolve } from 'path';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
+import { count, eq, sql } from 'drizzle-orm';
 import * as schema from '../src/lib/server/schema.js';
 import { parseNdjson, type RawStationType } from './lib/access.js';
 
@@ -134,7 +135,44 @@ async function main() {
 		.onConflictDoNothing();
 	console.log(`Seeded ${boringMethodRows.length} boring methods`);
 
+	await seedPrograms();
+
 	await client.end();
+}
+
+const PROGRAMS = [
+	{ shortName: 'IDOT', longName: 'Illinois Department of Transport' },
+	{ shortName: 'IDNR', longName: 'Illinois Department of Natural Resources' },
+	{ shortName: 'Tollway', longName: 'Illinois Tollway' }
+];
+
+async function seedPrograms() {
+	await db.insert(schema.programs).values(PROGRAMS).onConflictDoNothing();
+	console.log(`Seeded ${PROGRAMS.length} programs`);
+
+	const [idot] = await db
+		.select({ id: schema.programs.id })
+		.from(schema.programs)
+		.where(eq(schema.programs.shortName, 'IDOT'));
+
+	// Rows ingested before Access IDs were scoped by program all came from the IDOT database.
+	// Ingest always sets the program now, so this only ever touches those older rows.
+	for (const table of ['sites', 'visits', 'stations']) {
+		const updated = await db.execute(
+			sql`UPDATE ${sql.identifier(table)} SET legacy_program_id = ${idot.id}
+				WHERE legacy_id IS NOT NULL AND legacy_program_id IS NULL`
+		);
+		if (updated.count > 0) console.log(`Marked ${updated.count} ingested ${table} as IDOT's`);
+	}
+
+	// One-time backfill: sites that predate programs are all IDOT. Only runs while no site has
+	// a program yet, so it never re-adds IDOT to a site that was later taken out of it.
+	const [{ n }] = await db.select({ n: count() }).from(schema.sitePrograms);
+	if (n > 0) return;
+	const added = await db.execute(
+		sql`INSERT INTO site_programs (site_id, program_id) SELECT id, ${idot.id} FROM sites`
+	);
+	console.log(`Added ${added.count} existing sites to IDOT`);
 }
 
 main().catch((err) => {
